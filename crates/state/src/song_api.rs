@@ -8,7 +8,7 @@ use std::{
 
 use futures::{SinkExt, StreamExt};
 use gpui::{App, AppContext as _, Context, Entity, Task};
-use http::Version;
+use tokio_tungstenite::tungstenite::http::Version;
 use music::{Lyrics as MusicLyrics, Track};
 use serde::Serialize;
 use tokio::{
