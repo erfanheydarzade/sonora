@@ -7,7 +7,7 @@ use std::{
 };
 
 use futures::{SinkExt, StreamExt};
-use gpui::{App, AppContext as _, Context, Entity, Task};
+use gpui::{App, Context, Entity, Task};
 use music::{Lyrics as MusicLyrics, Track};
 use serde::Serialize;
 use tokio::{
@@ -110,7 +110,7 @@ impl SongApi {
 
         cx.observe(&playback, |this, _, cx| this.publish(cx))
             .detach();
-        cx.subscribe(&playback, |this, event: &PlaybackEvent, cx| {
+        cx.subscribe(&playback, |this, _, event: &PlaybackEvent, cx| {
             if matches!(event, PlaybackEvent::Seeked) {
                 this.publish_with_hint(Some("seek"), cx);
             }
