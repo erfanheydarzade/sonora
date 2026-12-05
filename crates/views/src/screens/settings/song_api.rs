@@ -9,8 +9,8 @@ use ui::{Button, Field, Form, Picker, Switch};
 use super::{Group, SettingsView, Slot};
 
 impl SettingsView {
-    pub(super) fn song_api_groups(&self) -> Vec<Group> {
-        vec![Group::new("settings-group-song-api").rows([Slot::SongApi])]
+    pub(super) fn song_api_group(&self) -> Group {
+        Group::new("settings-group-song-api").rows([Slot::SongApi])
     }
 
     pub(super) fn song_api_row(&self, cx: &mut Context<Self>) -> AnyElement {
