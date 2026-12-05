@@ -99,6 +99,8 @@ ws://127.0.0.1:8750/ws?token=YOUR_URL_ENCODED_TOKEN
 
 Non-browser clients may also send \`Authorization: Bearer YOUR_TOKEN\` during the WebSocket handshake.
 
+Treat a copied URL that contains a token query parameter as a secret. Prefer the `Authorization` header for HTTP clients where possible, and avoid putting tokenized URLs in logs or shared browser history.
+
 Every connection receives an initial \`snapshot\` message. Subsequent messages are JSON objects with an \`event\`, \`server_time_ms\` and the latest complete \`data\` snapshot.
 
 | Event | When it is sent |
@@ -119,14 +121,29 @@ Clients should reconnect with a short backoff after a connection closes. Every s
 ## Browser example
 
 \`\`\`js
-const socket = new WebSocket("ws://127.0.0.1:8750/ws");
+const url = "ws://127.0.0.1:8750/ws";
+let retryDelay = 500;
 
-socket.addEventListener("message", ({ data }) => {
-  const message = JSON.parse(data);
-  const current = message.data;
+function connect() {
+  const socket = new WebSocket(url);
 
-  console.log(message.event, current.track, current.playback);
-});
-\`\`\`
+  socket.addEventListener("open", () => {
+    retryDelay = 500;
+  });
+
+  socket.addEventListener("message", ({ data }) => {
+    const message = JSON.parse(data);
+    const current = message.data;
+
+    console.log(message.event, current.track, current.playback);
+  });
+
+  socket.addEventListener("close", () => {
+    setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 10_000);
+  });
+}
+
+connect();
 
 The API is read-only. It does not expose playback controls or provider credentials.
