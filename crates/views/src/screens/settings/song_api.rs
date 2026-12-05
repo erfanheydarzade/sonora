@@ -106,7 +106,14 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(t!("settings-song-api-rest-url")).child("  ").child(rest_url.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(t!("settings-song-api-rest-url"))
+                            .child("  ")
+                            .child(rest_url.clone()),
+                    )
                     .child(rest_copy),
             )
             .child(
@@ -114,7 +121,14 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().min_w_0().child(t!("settings-song-api-websocket-url")).child("  ").child(websocket_url.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(t!("settings-song-api-websocket-url"))
+                            .child("  ")
+                            .child(websocket_url.clone()),
+                    )
                     .child(websocket_copy),
             );
 
