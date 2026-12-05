@@ -1,4 +1,5 @@
 mod artist;
+mod autostart;
 mod catalog;
 mod contributors;
 mod control;
@@ -42,7 +43,6 @@ mod signal;
 mod snapshot;
 mod soloist;
 mod song;
-mod song_api;
 mod sponsorblock;
 mod tags;
 mod toast;
@@ -53,6 +53,7 @@ mod wake;
 mod window_shape;
 
 pub use artist::{ArtistDetail, ArtistDetailEvent};
+pub use autostart::Autostart;
 pub use contributors::{Contributor, Contributors};
 pub use control::Control;
 pub use cover::Cover;
@@ -81,8 +82,7 @@ pub use outputs::Outputs;
 pub use overload::OutputLevel;
 pub use pins::{PinSort, Pins, station_pin};
 pub use playback::{
-    Origin, Playback, PlaybackEvent, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP,
-    Whence,
+    Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
 pub use portraits::Portraits;
 pub use profile::Profile;
@@ -109,7 +109,6 @@ pub use settings::{
 pub use signal::{Change, Equalizing, FLOAT_BITS, Following, Signal, SignalPath};
 pub use soloist::{Soloist, SoloistProblem, SoloistState, SoloistStep, SoloistSwitched};
 pub use song::{SongDetail, SongPageChanged};
-pub use song_api::{SongApi, SongApiStatus};
 pub use sponsorblock::SponsorBlock;
 pub use tags::{TagState, Tags};
 pub use toast::{Outcome, Target, Toast, ToastAction, Toasts};
@@ -310,11 +309,11 @@ pub struct Sonora {
     pub scan: Entity<Scan>,
     pub scrobbling: Entity<Scrobbling>,
     pub settings: Entity<AppSettings>,
-    pub song_api: Entity<SongApi>,
     pub signal: Entity<Signal>,
     pub updates: Entity<Updates>,
     pub usage: Entity<Usage>,
     pub wake: Entity<Wake>,
+    pub autostart: Entity<Autostart>,
 }
 
 impl Global for Sonora {}
@@ -453,6 +452,7 @@ pub fn init(
     let potoken = potoken::attach(cx);
     let signal = cx.new(|cx| Signal::new(playback.clone(), outputs.clone(), equalizer.clone(), cx));
     let wake = cx.new(|cx| Wake::new(settings.clone(), playback.clone(), io.clone(), cx));
+    let autostart = cx.new(|cx| Autostart::new(settings.clone(), io.clone(), cx));
     let devices = cx.new(|cx| {
         Devices::new(
             playback.clone(),
@@ -487,15 +487,6 @@ pub fn init(
     .detach();
     let links = cx.new(|cx| Links::new(session.clone(), devices.clone(), settings.clone(), cx));
     let control = cx.new(|cx| Control::new(session.clone(), playback.clone(), library.clone(), cx));
-    let song_api = cx.new(|cx| {
-        SongApi::new(
-            playback.clone(),
-            lyrics.clone(),
-            settings.clone(),
-            io.clone(),
-            cx,
-        )
-    });
     discord::attach(
         playback.clone(),
         settings.clone(),
@@ -534,10 +525,10 @@ pub fn init(
         scan,
         scrobbling,
         settings,
-        song_api,
         signal,
         updates,
         usage,
         wake,
+        autostart,
     });
 }

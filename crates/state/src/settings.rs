@@ -495,14 +495,6 @@ struct Values {
     sessions_official: bool,
     /// The WebSocket address of the Sonora Sessions server to use instead of the official one.
     sessions_server: String,
-    /// The IP address the local Song API listener binds to.
-    song_api_host: String,
-    /// The TCP port of the local Song API listener.
-    song_api_port: u16,
-    /// Optional bearer token required by Song API clients.
-    song_api_token: String,
-    /// Whether the Song API listener starts with Sonora.
-    song_api_auto_start: bool,
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
@@ -582,6 +574,9 @@ struct Values {
     update_channel: String,
     close_to_tray: bool,
     tray_icon: bool,
+    /// Whether Sonora starts by itself when the user logs in. `Autostart` keeps the system's
+    /// entry in step with it.
+    launch_at_login: bool,
     stay_awake: bool,
     /// Whether a file handed in by the OS goes straight to the now playing view.
     now_playing_on_file_open: bool,
@@ -874,10 +869,6 @@ impl Default for Values {
             sessions_button: true,
             sessions_official: true,
             sessions_server: String::new(),
-            song_api_host: "127.0.0.1".to_owned(),
-            song_api_port: 8750,
-            song_api_token: String::new(),
-            song_api_auto_start: false,
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
@@ -924,6 +915,7 @@ impl Default for Values {
             update_channel: String::new(),
             close_to_tray: true,
             tray_icon: true,
+            launch_at_login: false,
             stay_awake: true,
             now_playing_on_file_open: true,
             taskbar_progress: true,
@@ -1394,22 +1386,6 @@ impl AppSettings {
         &self.values.sessions_server
     }
 
-    pub fn song_api_host(&self) -> &str {
-        &self.values.song_api_host
-    }
-
-    pub fn song_api_port(&self) -> u16 {
-        self.values.song_api_port
-    }
-
-    pub fn song_api_token(&self) -> &str {
-        &self.values.song_api_token
-    }
-
-    pub fn song_api_auto_start(&self) -> bool {
-        self.values.song_api_auto_start
-    }
-
     /// Whether the playing track is published to a local Discord client.
     pub fn discord_presence(&self) -> bool {
         self.values.discord_presence
@@ -1615,6 +1591,16 @@ impl AppSettings {
 
     pub fn tray_icon(&self) -> bool {
         self.values.tray_icon
+    }
+
+    pub fn launch_at_login(&self) -> bool {
+        self.values.launch_at_login
+    }
+
+    /// Whether the values come from a `settings.json` Sonora can save to. It is false while the
+    /// file cannot be read or does not parse, when defaults stand in for what the user chose.
+    pub fn writable(&self) -> bool {
+        self.writable
     }
 
     /// Whether music keeps the system awake and, in fullscreen, the display.
@@ -2340,6 +2326,11 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
+    pub fn set_launch_at_login(&mut self, launch_at_login: bool, cx: &mut Context<Self>) {
+        self.values.launch_at_login = launch_at_login;
+        self.schedule_save(cx);
+    }
+
     pub fn set_stay_awake(&mut self, stay_awake: bool, cx: &mut Context<Self>) {
         self.values.stay_awake = stay_awake;
         self.schedule_save(cx);
@@ -2587,35 +2578,6 @@ impl AppSettings {
         }
         self.values.font = font;
         cx.refresh_windows();
-        self.schedule_save(cx);
-    }
-
-    /// Saves the bind address, port and optional API token together.
-    pub fn set_song_api_config(
-        &mut self,
-        host: impl Into<String>,
-        port: u16,
-        token: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let (host, token) = (host.into(), token.into());
-        if self.values.song_api_host == host
-            && self.values.song_api_port == port
-            && self.values.song_api_token == token
-        {
-            return;
-        }
-        self.values.song_api_host = host;
-        self.values.song_api_port = port;
-        self.values.song_api_token = token;
-        self.schedule_save(cx);
-    }
-
-    pub fn set_song_api_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.values.song_api_auto_start == enabled {
-            return;
-        }
-        self.values.song_api_auto_start = enabled;
         self.schedule_save(cx);
     }
 
@@ -3318,6 +3280,7 @@ impl AppSettings {
     /// Reloads changed sources together so a theme and its selection appear at once.
     fn reload_files(&mut self, changed: FileChanges, cx: &mut Context<Self>) -> FileChanges {
         let previous_theme = self.theme_overrides();
+        let was_writable = self.writable;
         let (themes_changed, themes_retry) = if changed.themes {
             let loaded = themes::load(&themes_path(&self.path), &self.themes);
             let different = loaded.themes != self.themes;
@@ -3337,7 +3300,8 @@ impl AppSettings {
         if settings_changed || previous_theme != self.theme_overrides() {
             cx.emit(Reloaded);
         }
-        if themes_changed || settings_changed {
+        // a file that recovers by being emptied or deleted changes no value but unblocks observers
+        if themes_changed || settings_changed || self.writable != was_writable {
             cx.notify();
         }
         FileChanges {
