@@ -81,7 +81,7 @@ pub use outputs::Outputs;
 pub use overload::OutputLevel;
 pub use pins::{PinSort, Pins, station_pin};
 pub use playback::{
-    Origin, Playback, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
+    Origin, Playback, PlaybackEvent, PlaybackState, PositionTick, Sleep, Unreachable, VOLUME_STEP, Whence,
 };
 pub use portraits::Portraits;
 pub use profile::Profile;
