@@ -878,6 +878,28 @@ mod tests {
     }
 
     #[test]
+    fn websocket_handshake_produces_a_valid_upgrade_response() {
+        let request = WebSocketRequest::builder()
+            .method("GET")
+            .uri("/ws")
+            .version(Version::HTTP_11)
+            .header("Host", "127.0.0.1:8750")
+            .header("Connection", "keep-alive, Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(())
+            .unwrap();
+
+        let response = create_response(&request).unwrap();
+        assert_eq!(response.status().as_u16(), 101);
+        assert_eq!(
+            response.headers().get("Sec-WebSocket-Accept").unwrap(),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
+    }
+
+    #[test]
     fn event_names_follow_playback_transitions() {
         let empty = SongSnapshot {
             track: None,
