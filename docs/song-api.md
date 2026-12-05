@@ -62,20 +62,22 @@ The current snapshot has this shape:
     "word_synced": true,
     "content": {
       "type": "synced",
-      "data": [
-        {
-          "start_ms": 51000,
-          "end_ms": 54500,
-          "text": "Example lyric line",
-          "romanized": null,
-          "voice": "lead",
-          "words": [
-            { "start_ms": 51000, "end_ms": 51800, "text": "Example" },
-            { "start_ms": 51800, "end_ms": 54500, "text": "line" }
-          ],
-          "secondary": []
-        }
-      ]
+      "data": {
+        "lines": [
+          {
+            "start_ms": 51000,
+            "end_ms": 54500,
+            "text": "Example lyric line",
+            "romanized": null,
+            "voice": "lead",
+            "words": [
+              { "start_ms": 51000, "end_ms": 51800, "text": "Example" },
+              { "start_ms": 51800, "end_ms": 54500, "text": "line" }
+            ],
+            "secondary": []
+          }
+        ]
+      }
     }
   }
 }
