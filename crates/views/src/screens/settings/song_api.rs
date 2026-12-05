@@ -120,7 +120,7 @@ impl SettingsView {
                             .min_w_0()
                             .child(t!("settings-song-api-rest-url"))
                             .child("  ")
-                            .child(rest_url.clone()),
+                            .child(rest_url),
                     )
                     .child(rest_copy),
             )
@@ -135,7 +135,7 @@ impl SettingsView {
                             .min_w_0()
                             .child(t!("settings-song-api-websocket-url"))
                             .child("  ")
-                            .child(websocket_url.clone()),
+                            .child(websocket_url),
                     )
                     .child(websocket_copy),
             );

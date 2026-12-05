@@ -312,9 +312,9 @@ impl From<Track> for TrackMetadata {
         Self {
             id: track.id.as_ref().map(ToString::to_string),
             title: track.name,
-            artist: track.artists,
-            album: track.album,
-            artwork: track.cover,
+            artist: track.artists.to_string(),
+            album: track.album.to_string(),
+            artwork: track.cover.map(|cover| cover.to_string()),
             duration_ms: millis(track.duration),
         }
     }
