@@ -7368,6 +7368,7 @@ dependencies = [
  "cpal",
  "ctr",
  "dirs 7.0.0",
+ "futures",
  "jiff",
  "log",
  "objc2-core-audio",
