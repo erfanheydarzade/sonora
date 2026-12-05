@@ -18,7 +18,7 @@ use tokio::{
 };
 use tokio_tungstenite::{accept_async, tungstenite::Message};
 
-use crate::{AppSettings, Io, Lyrics, Playback, PlaybackState};
+use crate::{AppSettings, Io, Lyrics, Playback, PlaybackEvent, PlaybackState};
 
 const EVENT_BUFFER: usize = 64;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -51,7 +51,7 @@ pub struct SongApi {
     outgoing: broadcast::Sender<String>,
     status: SongApiStatus,
     status_tx: watch::Sender<SongApiStatus>,
-    status_task: Option<Task<()>>,
+    _status_task: Option<Task<()>>,
     server: Option<JoinHandle<()>>,
 }
 
@@ -96,12 +96,18 @@ impl SongApi {
             outgoing,
             status: SongApiStatus::Stopped,
             status_tx,
-            status_task: Some(status_task),
+            _status_task: Some(status_task),
             server: None,
         };
 
         cx.observe(&playback, |this, _, cx| this.publish(cx))
             .detach();
+        cx.subscribe(&playback, |this, event: &PlaybackEvent, cx| {
+            if matches!(event, PlaybackEvent::Seeked) {
+                this.publish_with_hint(Some("seek"), cx);
+            }
+        })
+        .detach();
         let ticks = playback.read(cx).ticks().clone();
         cx.observe(&ticks, |this, _, cx| this.publish(cx))
             .detach();
@@ -167,16 +173,14 @@ impl SongApi {
         status.send_replace(SongApiStatus::Starting);
 
         self.server = Some(self.io.spawn(async move {
-            let ip = match config.host.parse::<IpAddr>() {
-                Ok(ip) => ip,
-                Err(error) => {
-                    let reason = format!("Invalid bind address: {error}");
+            let address = match bind_address(&config.host, config.port) {
+                Ok(address) => address,
+                Err(reason) => {
                     log::error!("song-api: {reason}");
                     status.send_replace(SongApiStatus::Failed(reason));
                     return;
                 }
             };
-            let address = SocketAddr::new(ip, config.port);
             let listener = match TcpListener::bind(address).await {
                 Ok(listener) => listener,
                 Err(error) => {
@@ -237,12 +241,16 @@ impl SongApi {
     }
 
     fn publish(&mut self, cx: &mut Context<Self>) {
+        self.publish_with_hint(None, cx);
+    }
+
+    fn publish_with_hint(&mut self, hint: Option<&'static str>, cx: &mut Context<Self>) {
         let next = snapshot(&self.playback, &self.lyrics, cx);
         if next == self.snapshot {
             return;
         }
 
-        let event = event_for(&self.snapshot, &next);
+        let event = hint.unwrap_or_else(|| event_for(&self.snapshot, &next));
         self.snapshot = next.clone();
 
         if let Ok(mut latest) = self.latest.write() {
@@ -477,6 +485,9 @@ fn same_track(left: &Option<TrackMetadata>, right: &Option<TrackMetadata>) -> bo
 }
 
 fn event_for(previous: &SongSnapshot, next: &SongSnapshot) -> &'static str {
+    if previous.playback.state != "stopped" && next.playback.state == "stopped" {
+        return "stop";
+    }
     if previous.track.is_some() && next.track.is_none() {
         return "stop";
     }
@@ -500,6 +511,16 @@ fn event_for(previous: &SongSnapshot, next: &SongSnapshot) -> &'static str {
         return "lyrics_changed";
     }
     "position"
+}
+
+fn bind_address(host: &str, port: u16) -> Result<SocketAddr, String> {
+    let ip = host
+        .parse::<IpAddr>()
+        .map_err(|error| format!("Invalid bind address: {error}"))?;
+    if port == 0 {
+        return Err("The Song API port must be between 1 and 65535".to_owned());
+    }
+    Ok(SocketAddr::new(ip, port))
 }
 
 fn latest_snapshot(latest: &RwLock<Arc<SongSnapshot>>) -> Arc<SongSnapshot> {
@@ -788,5 +809,14 @@ mod tests {
         assert_eq!(event_for(&playing, &paused), "pause");
         assert_eq!(event_for(&paused, &playing), "resume");
         assert_eq!(event_for(&playing, &empty), "stop");
+        let stopped = SongSnapshot {
+            playback: PlaybackInfo {
+                state: "stopped",
+                position_ms: 0,
+                duration_ms: 180_000,
+            },
+            ..playing.clone()
+        };
+        assert_eq!(event_for(&playing, &stopped), "stop");
     }
 }
