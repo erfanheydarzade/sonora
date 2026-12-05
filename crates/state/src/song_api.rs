@@ -8,7 +8,6 @@ use std::{
 
 use futures::{SinkExt, StreamExt};
 use gpui::{App, AppContext as _, Context, Entity, Task};
-use tokio_tungstenite::tungstenite::http::Version;
 use music::{Lyrics as MusicLyrics, Track};
 use serde::Serialize;
 use tokio::{
@@ -20,6 +19,7 @@ use tokio::{
 use tokio_tungstenite::{
     tungstenite::{
         handshake::server::{Request as WebSocketRequest, create_response},
+        http::Version,
         protocol::Role,
         Message,
     },
