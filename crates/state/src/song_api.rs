@@ -806,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn event_names_follow_playback_transitions() {
+    fn authentication_accepts_bearer_and_query_tokens() {
         assert!(authorized("secret", Some("secret"), None));
         assert!(authorized("secret", None, Some("secret")));
         assert!(!authorized("secret", Some("wrong"), None));
