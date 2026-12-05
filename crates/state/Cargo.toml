@@ -14,6 +14,7 @@ dirs.workspace = true
 discord-rich-presence.workspace = true
 fastrand.workspace = true
 futures.workspace = true
+http.workspace = true
 gpui.workspace = true
 i18n.workspace = true
 icons.workspace = true
