@@ -15,6 +15,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 - Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
+- Turn off Show album under Settings → Discord to leave the album line out of your Discord status.
+
+### Changed
+
+- Clearing the search in a song list scrolls back to the song you picked.
+
+### Fixed
+
+- Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 
 ## [0.52.0] - 2026-12-05
 
