@@ -9,6 +9,8 @@
   ·
   <a href="https://sonorahq.org/docs">Docs</a>
   ·
+  <a href="./docs/song-api.md">Song API</a>
+  ·
   <a href="https://sonorahq.org/docs/roadmap">Roadmap</a>
   ·
   <a href="https://sonorahq.org/faq">FAQ</a>
