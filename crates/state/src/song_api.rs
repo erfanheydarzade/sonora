@@ -576,7 +576,7 @@ async fn handle_connection(
     let target = request.next().unwrap_or("/");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query_token = query_value(query, "token");
-    
+
     if method == "OPTIONS" {
         return Ok(respond(&mut stream, "204 No Content", "application/json", "").await?);
     }
