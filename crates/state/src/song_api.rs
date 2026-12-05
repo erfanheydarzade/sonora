@@ -119,7 +119,9 @@ impl SongApi {
             if let Some(server) = this.server.take() {
                 server.abort();
             }
-        });
+            async {}
+        })
+        .detach();
 
         if settings.read(cx).song_api_auto_start() {
             this.set_enabled(true, cx);
