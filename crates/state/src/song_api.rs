@@ -8,6 +8,7 @@ use std::{
 
 use futures::{SinkExt, StreamExt};
 use gpui::{App, AppContext as _, Context, Entity, Task};
+use http::Version;
 use music::{Lyrics as MusicLyrics, Track};
 use serde::Serialize;
 use tokio::{
@@ -16,7 +17,14 @@ use tokio::{
     sync::{broadcast, watch},
     task::{JoinHandle, JoinSet},
 };
-use tokio_tungstenite::{accept_async, tungstenite::Message};
+use tokio_tungstenite::{
+    tungstenite::{
+        handshake::server::{Request as WebSocketRequest, create_response},
+        protocol::Role,
+        Message,
+    },
+    WebSocketStream,
+};
 
 use crate::{AppSettings, Io, Lyrics, Playback, PlaybackEvent, PlaybackState};
 
@@ -600,7 +608,49 @@ async fn handle_connection(
         .get("upgrade")
         .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
     if path == "/ws" && method == "GET" && websocket {
-        let socket = accept_async(stream).await?;
+        let mut builder = WebSocketRequest::builder()
+            .method(method)
+            .uri(target)
+            .version(Version::HTTP_11);
+        for (name, value) in &headers {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        let request = match builder.body(()) {
+            Ok(request) => request,
+            Err(_) => {
+                return Ok(respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    r#"{"error":"invalid_websocket_request"}"#,
+                )
+                .await?);
+            }
+        };
+        let response = match create_response(&request) {
+            Ok(response) => response,
+            Err(_) => {
+                return Ok(respond(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json",
+                    r#"{"error":"invalid_websocket_handshake"}"#,
+                )
+                .await?);
+            }
+        };
+        let mut handshake = format!("{:?} {}\r\n", response.version(), response.status());
+        for (name, value) in response.headers() {
+            handshake.push_str(name.as_str());
+            handshake.push_str(": ");
+            handshake.push_str(value.to_str()?);
+            handshake.push_str("\r\n");
+        }
+        handshake.push_str("\r\n");
+        stream.write_all(handshake.as_bytes()).await?;
+        stream.flush().await?;
+
+        let socket = WebSocketStream::from_raw_socket(stream, Role::Server, None).await;
         return serve_websocket(socket, latest, outgoing).await;
     }
 
