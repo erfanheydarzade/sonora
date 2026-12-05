@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Expose the currently playing track, playback state and synchronized lyrics through a configurable local HTTP and WebSocket Song API.
+
+### Added
+
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 
 ## [0.52.0] - 2026-12-05
