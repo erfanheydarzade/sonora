@@ -754,7 +754,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn authentication_accepts_bearer_and_websocket_query_tokens() {
+    fn bind_address_rejects_invalid_ips_and_zero_ports() {
+        assert_eq!(
+            bind_address("127.0.0.1", 8750).unwrap().to_string(),
+            "127.0.0.1:8750"
+        );
+        assert!(bind_address("localhost", 8750).is_err());
+        assert!(bind_address("127.0.0.1", 0).is_err());
+    }
+
+    #[test]
+    fn synchronized_lyrics_keep_word_timestamps_in_milliseconds() {
+        let hit = music::LyricsHit {
+            source: "test",
+            trust: 1,
+            lyrics: MusicLyrics::Synced {
+                lines: vec![music::LyricsLine {
+                    start: Duration::from_millis(3_000),
+                    end: Some(Duration::from_millis(5_000)),
+                    text: "hello world".to_owned(),
+                    words: Some(vec![
+                        music::LyricsWord {
+                            start: Duration::from_millis(3_200),
+                            end: Duration::from_millis(3_700),
+                            text: "hello".to_owned(),
+                        },
+                        music::LyricsWord {
+                            start: Duration::from_millis(3_700),
+                            end: Duration::from_millis(4_800),
+                            text: "world".to_owned(),
+                        },
+                    ]),
+                    ..Default::default()
+                }]
+                .into(),
+            },
+            instrumental: false,
+            title: "Test".to_owned(),
+            artist: "Artist".to_owned(),
+            album: None,
+            duration: Some(Duration::from_secs(10)),
+            writers: Vec::new(),
+        };
+
+        let LyricsContent::Synced { lines } = lyrics_snapshot(&hit).content else {
+            panic!("expected synchronized lyrics");
+        };
+        assert_eq!(lines[0].start_ms, 3_000);
+        assert_eq!(lines[0].words[0].start_ms, 3_200);
+        assert_eq!(lines[0].words[1].end_ms, 4_800);
+    }
+
+    #[test]
+    fn event_names_follow_playback_transitions() {
         assert!(authorized("secret", Some("secret"), None));
         assert!(authorized("secret", None, Some("secret")));
         assert!(!authorized("secret", Some("wrong"), None));
@@ -822,5 +874,14 @@ mod tests {
             ..playing.clone()
         };
         assert_eq!(event_for(&playing, &stopped), "stop");
+        let seeked = SongSnapshot {
+            playback: PlaybackInfo {
+                state: "playing",
+                position_ms: 20_000,
+                duration_ms: 180_000,
+            },
+            ..playing.clone()
+        };
+        assert_eq!(event_for(&playing, &seeked), "seek");
     }
 }
