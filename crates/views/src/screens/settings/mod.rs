@@ -1112,10 +1112,7 @@ impl SettingsView {
                 .into(),
             ),
             Slot::Visualizer => (t!("settings-visualizer"), t!("settings-visualizer-detail")),
-            Slot::SongApi => (
-                t!("settings-song-api"),
-                t!("settings-song-api-detail"),
-            ),
+            Slot::SongApi => (t!("settings-song-api"), t!("settings-song-api-detail")),
             Slot::PlayerBarLayout => (
                 t!("settings-player-bar-layout"),
                 t!("settings-player-bar-layout-detail"),

@@ -20,7 +20,10 @@ impl SettingsView {
             SongApiStatus::Stopped => t!("settings-song-api-status-stopped"),
             SongApiStatus::Starting => t!("settings-song-api-status-starting"),
             SongApiStatus::Running { address } => {
-                t!("settings-song-api-status-running", address = address.clone())
+                t!(
+                    "settings-song-api-status-running",
+                    address = address.clone()
+                )
             }
             SongApiStatus::Failed(error) => {
                 t!("settings-song-api-status-failed", error = error.clone())
@@ -72,7 +75,12 @@ impl SettingsView {
 
         let status_row = self.row(
             t!("settings-song-api-status"),
-            div().flex().flex_col().gap_1().child(status).into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(status)
+                .into_any_element(),
         );
 
         let (rest_url, websocket_url) = self.song_api_urls(cx);
@@ -152,17 +160,12 @@ impl SettingsView {
         let port_text = self.song_api_port.read(cx).text().trim().to_owned();
         let token = self.song_api_token.read(cx).text().to_owned();
         let valid_host = host.parse::<IpAddr>().is_ok();
-        let port = port_text
-            .parse::<u16>()
-            .ok()
-            .filter(|port| *port != 0);
+        let port = port_text.parse::<u16>().ok().filter(|port| *port != 0);
 
-        self.song_api_host.update(cx, |input, cx| {
-            input.set_invalid(!valid_host, cx)
-        });
-        self.song_api_port.update(cx, |input, cx| {
-            input.set_invalid(port.is_none(), cx)
-        });
+        self.song_api_host
+            .update(cx, |input, cx| input.set_invalid(!valid_host, cx));
+        self.song_api_port
+            .update(cx, |input, cx| input.set_invalid(port.is_none(), cx));
 
         let Some(port) = port else {
             return;

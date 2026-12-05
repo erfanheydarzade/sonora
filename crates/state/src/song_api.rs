@@ -17,13 +17,13 @@ use tokio::{
     task::{JoinHandle, JoinSet},
 };
 use tokio_tungstenite::{
+    WebSocketStream,
     tungstenite::{
+        Message,
         handshake::server::{Request as WebSocketRequest, create_response},
         http::Version,
         protocol::Role,
-        Message,
     },
-    WebSocketStream,
 };
 
 use crate::{AppSettings, Io, Lyrics, Playback, PlaybackEvent, PlaybackState};
@@ -117,10 +117,8 @@ impl SongApi {
         })
         .detach();
         let ticks = playback.read(cx).ticks().clone();
-        cx.observe(&ticks, |this, _, cx| this.publish(cx))
-            .detach();
-        cx.observe(&lyrics, |this, _, cx| this.publish(cx))
-            .detach();
+        cx.observe(&ticks, |this, _, cx| this.publish(cx)).detach();
+        cx.observe(&lyrics, |this, _, cx| this.publish(cx)).detach();
         cx.observe(&settings, |this, _, cx| this.settings_changed(cx))
             .detach();
         cx.on_app_quit(|this, _| {
@@ -537,15 +535,17 @@ fn latest_snapshot(latest: &RwLock<Arc<SongSnapshot>>) -> Arc<SongSnapshot> {
     latest
         .read()
         .map(|snapshot| snapshot.clone())
-        .unwrap_or_else(|_| Arc::new(SongSnapshot {
-            track: None,
-            playback: PlaybackInfo {
-                state: "stopped",
-                position_ms: 0,
-                duration_ms: 0,
-            },
-            lyrics: None,
-        }))
+        .unwrap_or_else(|_| {
+            Arc::new(SongSnapshot {
+                track: None,
+                playback: PlaybackInfo {
+                    state: "stopped",
+                    position_ms: 0,
+                    duration_ms: 0,
+                },
+                lyrics: None,
+            })
+        })
 }
 
 async fn handle_connection(
@@ -678,7 +678,13 @@ async fn handle_connection(
             .await?);
         }
     };
-    Ok(respond(&mut stream, "200 OK", "application/json; charset=utf-8", &body).await?)
+    Ok(respond(
+        &mut stream,
+        "200 OK",
+        "application/json; charset=utf-8",
+        &body,
+    )
+    .await?)
 }
 
 async fn respond(
@@ -743,7 +749,9 @@ where
                     server_time_ms: now_ms(),
                     data: (*latest_snapshot(&latest)).clone(),
                 };
-                sender.send(Message::Text(serde_json::to_string(&current)?.into())).await?;
+                sender
+                    .send(Message::Text(serde_json::to_string(&current)?.into()))
+                    .await?;
             }
             SocketInput::Event(Err(broadcast::error::RecvError::Closed)) => break,
             SocketInput::Client(Some(Ok(Message::Ping(payload)))) => {
@@ -795,7 +803,11 @@ fn percent_decode(value: &str) -> String {
                 continue;
             }
         }
-        decoded.push(if bytes[index] == b'+' { b' ' } else { bytes[index] });
+        decoded.push(if bytes[index] == b'+' {
+            b' '
+        } else {
+            bytes[index]
+        });
         index += 1;
     }
     String::from_utf8_lossy(&decoded).into_owned()
@@ -874,7 +886,10 @@ mod tests {
 
     #[test]
     fn websocket_query_tokens_are_percent_decoded() {
-        assert_eq!(query_value("token=a%2Bb%20c", "token").as_deref(), Some("a+b c"));
+        assert_eq!(
+            query_value("token=a%2Bb%20c", "token").as_deref(),
+            Some("a+b c")
+        );
     }
 
     #[test]
