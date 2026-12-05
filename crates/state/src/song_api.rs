@@ -578,20 +578,20 @@ async fn handle_connection(
     let query_token = query_value(query, "token");
     
     if method == "OPTIONS" {
-        return respond(&mut stream, "204 No Content", "application/json", "").await;
+        return Ok(respond(&mut stream, "204 No Content", "application/json", "").await?);
     }
 
     let header_token = headers
         .get("authorization")
         .and_then(|header| header.strip_prefix("Bearer "));
     if !authorized(&token, header_token, query_token.as_deref()) {
-        return respond(
+        return Ok(respond(
             &mut stream,
             "401 Unauthorized",
             "application/json",
             r#"{"error":"unauthorized"}"#,
         )
-        .await;
+        .await?);
     }
 
     let websocket = headers
@@ -603,13 +603,13 @@ async fn handle_connection(
     }
 
     if method != "GET" {
-        return respond(
+        return Ok(respond(
             &mut stream,
             "405 Method Not Allowed",
             "application/json",
             r#"{"error":"method_not_allowed"}"#,
         )
-        .await;
+        .await?);
     }
 
     let body = match path {
@@ -617,16 +617,16 @@ async fn handle_connection(
         "/api/v1/lyrics" => serde_json::to_string(&latest_snapshot(&latest).lyrics)?,
         "/api/v1/health" => r#"{"ok":true}"#.to_owned(),
         _ => {
-            return respond(
+            return Ok(respond(
                 &mut stream,
                 "404 Not Found",
                 "application/json",
                 r#"{"error":"not_found"}"#,
             )
-            .await;
+            .await?);
         }
     };
-    respond(&mut stream, "200 OK", "application/json; charset=utf-8", &body).await
+    Ok(respond(&mut stream, "200 OK", "application/json; charset=utf-8", &body).await?)
 }
 
 async fn respond(
@@ -670,32 +670,36 @@ where
         .send(Message::Text(serde_json::to_string(&initial)?.into()))
         .await?;
 
+    enum SocketInput {
+        Event(Result<String, broadcast::error::RecvError>),
+        Client(Option<Result<Message, tokio_tungstenite::tungstenite::Error>>),
+    }
+
     loop {
-        tokio::select! {
-            incoming = events.recv() => {
-                match incoming {
-                    Ok(message) => sender.send(Message::Text(message.into())).await?,
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        let current = ApiMessage {
-                            event: "snapshot",
-                            server_time_ms: now_ms(),
-                            data: (*latest_snapshot(&latest)).clone(),
-                        };
-                        sender.send(Message::Text(serde_json::to_string(&current)?.into())).await?;
-                    }
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
+        let incoming = tokio::select! {
+            incoming = events.recv() => SocketInput::Event(incoming),
+            incoming = receiver.next() => SocketInput::Client(incoming),
+        };
+
+        match incoming {
+            SocketInput::Event(Ok(message)) => {
+                sender.send(Message::Text(message.into())).await?;
             }
-            incoming = receiver.next() => {
-                match incoming {
-                    Some(Ok(Message::Ping(payload))) => {
-                        sender.send(Message::Pong(payload)).await?;
-                    }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Err(error)) => return Err(error.into()),
-                    _ => {}
-                }
+            SocketInput::Event(Err(broadcast::error::RecvError::Lagged(_))) => {
+                let current = ApiMessage {
+                    event: "snapshot",
+                    server_time_ms: now_ms(),
+                    data: (*latest_snapshot(&latest)).clone(),
+                };
+                sender.send(Message::Text(serde_json::to_string(&current)?.into())).await?;
             }
+            SocketInput::Event(Err(broadcast::error::RecvError::Closed)) => break,
+            SocketInput::Client(Some(Ok(Message::Ping(payload)))) => {
+                sender.send(Message::Pong(payload)).await?;
+            }
+            SocketInput::Client(Some(Ok(Message::Close(_)))) | SocketInput::Client(None) => break,
+            SocketInput::Client(Some(Err(error))) => return Err(error.into()),
+            SocketInput::Client(Some(Ok(_))) => {}
         }
     }
     Ok(())
