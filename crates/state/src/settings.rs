@@ -2085,7 +2085,15 @@ impl AppSettings {
             return;
         }
         self.values.local_folders = folders;
-        self.schedule_save(cx);
+        cx.notify();
+
+        // Folder selection is an explicit library change, not a preference worth debouncing:
+        // persist it before returning so an immediate exit cannot lose the chosen roots.
+        self.save = None;
+        if let SettingsSave::Retry(error) = self.save_now(cx) {
+            log::error!("settings: cannot save local music folders: {error}");
+            self.save_quietly(cx);
+        }
     }
 
     /// Persists playback's volume without invalidating views that observe preferences.
