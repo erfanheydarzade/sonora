@@ -1,0 +1,91 @@
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/sync-upstream.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync with sonorahq/sonora
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the fork
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch upstream and fork branches
+        run: |
+          git remote add upstream https://github.com/sonorahq/sonora.git
+          git fetch --no-tags upstream main
+          git fetch --no-tags origin main feature/song-api
+
+      - name: Fast-forward the fork main branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout -B main origin/main
+
+          if ! git merge --ff-only upstream/main; then
+            {
+              echo "## Upstream sync needs attention"
+              echo
+              echo "The fork's main branch has diverged from upstream/main. No force-push was attempted."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+            git push origin main
+          fi
+
+      - name: Update the Song API pull request branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout -B feature/song-api origin/feature/song-api
+
+          if ! git merge --no-edit upstream/main; then
+            conflicts="$(git diff --name-only --diff-filter=U || true)"
+            git merge --abort || true
+            {
+              echo "## Upstream sync found merge conflicts"
+              echo
+              echo "The PR branch was left unchanged. These files need a manual resolution:"
+              echo
+              if [[ -n "$conflicts" ]]; then
+                while IFS= read -r file; do
+                  echo "- `$file`"
+                done <<< "$conflicts"
+              else
+                echo "- Git reported a merge conflict, but did not list paths."
+              fi
+              echo
+              echo "After resolving the conflict, the next scheduled run will continue syncing."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/feature/song-api)" ]]; then
+            git push origin HEAD:feature/song-api
+          fi
+
+          {
+            echo "## Upstream sync completed"
+            echo
+            echo "Both the fork's main branch and feature/song-api are up to date with upstream/main."
+          } >> "$GITHUB_STEP_SUMMARY"
