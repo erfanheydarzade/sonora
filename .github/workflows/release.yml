@@ -5,6 +5,10 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
+      tag:
+        description: New release tag to publish (for example v0.52.1)
+        type: string
+        required: true
       sign:
         description: Sign the Windows executables with the SignPath test certificate
         type: boolean
@@ -59,11 +63,16 @@ jobs:
         shell: bash
         env:
           NIGHTLY: ${{ inputs.nightly }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*) version="$GITHUB_REF_NAME" ;;
-            *) version="${GITHUB_SHA:0:7}" ;;
-          esac
+          if [ -n "$RELEASE_TAG" ]; then
+            version="$RELEASE_TAG"
+          else
+            case "$GITHUB_REF" in
+              refs/tags/*) version="$GITHUB_REF_NAME" ;;
+              *) version="${GITHUB_SHA:0:7}" ;;
+            esac
+          fi
           if [ -n "$NIGHTLY" ]; then version=nightly; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -195,11 +204,16 @@ jobs:
         shell: bash
         env:
           NIGHTLY: ${{ inputs.nightly }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*) version="$GITHUB_REF_NAME" ;;
-            *) version="${GITHUB_SHA:0:7}" ;;
-          esac
+          if [ -n "$RELEASE_TAG" ]; then
+            version="$RELEASE_TAG"
+          else
+            case "$GITHUB_REF" in
+              refs/tags/*) version="$GITHUB_REF_NAME" ;;
+              *) version="${GITHUB_SHA:0:7}" ;;
+            esac
+          fi
           if [ -n "$NIGHTLY" ]; then version=nightly; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -294,17 +308,21 @@ jobs:
         env:
           NIGHTLY: ${{ inputs.nightly }}
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*)
-              version="$GITHUB_REF_NAME"
-              number="${GITHUB_REF_NAME#v}"
-              ;;
-
-            *)
-              version="${GITHUB_SHA:0:7}"
-              number="0.0.0"
-              ;;
-          esac
+          if [ -n "$RELEASE_TAG" ]; then
+            version="$RELEASE_TAG"
+            number="${RELEASE_TAG#v}"
+          else
+            case "$GITHUB_REF" in
+              refs/tags/*)
+                version="$GITHUB_REF_NAME"
+                number="${GITHUB_REF_NAME#v}"
+                ;;
+              *)
+                version="${GITHUB_SHA:0:7}"
+                number="0.0.0"
+                ;;
+            esac
+          fi
           # The bundle version has to stay numeric, so a nightly carries the release it follows.
           if [ -n "$NIGHTLY" ]; then
             version=nightly
@@ -583,17 +601,21 @@ jobs:
         env:
           NIGHTLY: ${{ inputs.nightly }}
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*)
-              version="$GITHUB_REF_NAME"
-              number="${GITHUB_REF_NAME#v}"
-              ;;
-
-            *)
-              version="${GITHUB_SHA:0:7}"
-              number=""
-              ;;
-          esac
+          if [ -n "$RELEASE_TAG" ]; then
+            version="$RELEASE_TAG"
+            number="${RELEASE_TAG#v}"
+          else
+            case "$GITHUB_REF" in
+              refs/tags/*)
+                version="$GITHUB_REF_NAME"
+                number="${GITHUB_REF_NAME#v}"
+                ;;
+              *)
+                version="${GITHUB_SHA:0:7}"
+                number=""
+                ;;
+            esac
+          fi
 
           # Only a stable tag or a nightly embeds where to update from. GitHub's latest release
           # never points at a prerelease, so a beta would be offered an older stable build, and
@@ -786,10 +808,14 @@ jobs:
         id: meta
         shell: bash
         run: |
-          case "$GITHUB_REF" in
-            refs/tags/*) version="$GITHUB_REF_NAME" ;;
-            *) version="${GITHUB_SHA:0:7}" ;;
-          esac
+          if [ -n "$RELEASE_TAG" ]; then
+            version="$RELEASE_TAG"
+          else
+            case "$GITHUB_REF" in
+              refs/tags/*) version="$GITHUB_REF_NAME" ;;
+              *) version="${GITHUB_SHA:0:7}" ;;
+            esac
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install flatpak-cargo-generator
@@ -815,7 +841,7 @@ jobs:
 
   flatpak-repo:
     needs: flatpak
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -881,7 +907,7 @@ jobs:
 
       - name: export the bundles
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ inputs.tag || github.ref_name }}
         run: ./packaging/flatpak/export-bundles.sh site/repo "$VERSION" dist
 
       - uses: actions/upload-artifact@v7
@@ -893,7 +919,7 @@ jobs:
       - name: push the repo
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           cd site
@@ -907,7 +933,7 @@ jobs:
 
   release:
     needs: [build, windows, bundle, appimage, flatpak, flatpak-repo]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: always() && (startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) && needs.build.result == 'success' && needs.windows.result == 'success' && needs.bundle.result == 'success' && needs.appimage.result == 'success' && needs.flatpak.result == 'success' && needs.flatpak-repo.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -922,7 +948,7 @@ jobs:
 
       - name: stage the licenses
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ inputs.tag || github.ref_name }}
         run: ./scripts/licenses-tarball.sh "dist/sonora-$VERSION-licenses.tar.gz"
 
       - name: checksums
@@ -931,7 +957,7 @@ jobs:
       - name: release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
@@ -942,7 +968,9 @@ jobs:
         with:
           files: dist/*
           body_path: notes.md
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
           fail_on_unmatched_files: true
 
   # The nightly prerelease is one release, tagged `nightly-build`, whose assets every nightly
