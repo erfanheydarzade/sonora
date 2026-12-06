@@ -601,6 +601,7 @@ jobs:
         shell: bash
         env:
           NIGHTLY: ${{ inputs.nightly }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
             version="$RELEASE_TAG"
