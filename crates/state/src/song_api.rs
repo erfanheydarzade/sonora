@@ -15,7 +15,7 @@ use gpui::{App, Context, Entity, Task};
 use music::{Lyrics as MusicLyrics, Track};
 use serde::Serialize;
 use tokio::{
-    io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufStream},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufStream},
     net::{TcpListener, TcpStream},
     sync::{Mutex, broadcast, watch},
     task::{JoinHandle, JoinSet},
@@ -71,6 +71,16 @@ struct Versioned {
 
 type Latest = Arc<RwLock<Versioned>>;
 type Update = (u64, String);
+
+struct ServerResources {
+    latest: Latest,
+    artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
+    share_artwork: Arc<AtomicBool>,
+    outgoing: broadcast::Sender<Update>,
+    status: watch::Sender<SongApiStatus>,
+    generation: Arc<AtomicU64>,
+    status_lock: Arc<StdMutex<()>>,
+}
 
 pub struct SongApi {
     playback: Entity<Playback>,
@@ -244,16 +254,18 @@ impl SongApi {
         }
 
         let (commands, receiver) = watch::channel(command);
-        let supervisor = self.io.spawn(run_server_supervisor(
-            receiver,
-            self.latest.clone(),
-            self.artwork_cache.clone(),
-            self.share_artwork.clone(),
-            self.outgoing.clone(),
-            self.status_tx.clone(),
-            self.generation.clone(),
-            self.status_lock.clone(),
-        ));
+        let resources = ServerResources {
+            latest: self.latest.clone(),
+            artwork_cache: self.artwork_cache.clone(),
+            share_artwork: self.share_artwork.clone(),
+            outgoing: self.outgoing.clone(),
+            status: self.status_tx.clone(),
+            generation: self.generation.clone(),
+            status_lock: self.status_lock.clone(),
+        };
+        let supervisor = self
+            .io
+            .spawn(run_server_supervisor(receiver, resources));
         self.server = Some(ServerTask {
             commands,
             supervisor,
@@ -325,13 +337,7 @@ impl ServerConfig {
 /// applied only after the previous listener has been aborted and joined.
 async fn run_server_supervisor(
     mut commands: watch::Receiver<Option<(u64, ServerConfig)>>,
-    latest: Latest,
-    artwork_cache: Arc<Mutex<Option<CachedArtwork>>>,
-    share_artwork: Arc<AtomicBool>,
-    outgoing: broadcast::Sender<Update>,
-    status: watch::Sender<SongApiStatus>,
-    current_generation: Arc<AtomicU64>,
-    status_lock: Arc<StdMutex<()>>,
+    resources: ServerResources,
 ) {
     enum Event {
         CommandChanged,
@@ -344,9 +350,9 @@ async fn run_server_supervisor(
     loop {
         if let Some((generation, config)) = command.take() {
             let report = {
-                let status = status.clone();
-                let current = current_generation.clone();
-                let status_lock = status_lock.clone();
+                let status = resources.status.clone();
+                let current = resources.generation.clone();
+                let status_lock = resources.status_lock.clone();
                 move |value: SongApiStatus| {
                     let _guard = status_lock
                         .lock()
@@ -359,10 +365,10 @@ async fn run_server_supervisor(
 
             listener = Some(tokio::spawn(run_server(
                 config,
-                latest.clone(),
-                artwork_cache.clone(),
-                share_artwork.clone(),
-                outgoing.clone(),
+                resources.latest.clone(),
+                resources.artwork_cache.clone(),
+                resources.share_artwork.clone(),
+                resources.outgoing.clone(),
                 report,
             )));
         }
