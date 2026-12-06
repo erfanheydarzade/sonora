@@ -1546,7 +1546,7 @@ pub(crate) fn hit_card(hit: &Hit, place: usize, compact: bool, current: bool, cx
             ),
         Hit::Artist(artist) => Card::new(("artist", place), artist.name.clone())
             .cover(artist.cover.clone())
-            .fallback("icons/user.svg")
+            .fallback(ui::PinKind::Artist.icon())
             .circle()
             .underline(),
         Hit::Album(album) => Card::new(("album", place), album.name.clone())
@@ -1614,7 +1614,7 @@ fn subtitle(hit: &Hit, place: usize, compact: bool, theme: &Theme) -> AnyElement
             list.owner.clone().into(),
         ),
         Hit::Artist(_) | Hit::Playlist(_) | Hit::Station(_) => {
-            return meta(hit, compact).into_any_element();
+            return ui::ClippedText::new("meta", meta(hit, compact)).into_any_element();
         }
     };
 

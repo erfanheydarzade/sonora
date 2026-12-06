@@ -495,6 +495,16 @@ struct Values {
     sessions_official: bool,
     /// The WebSocket address of the Sonora Sessions server to use instead of the official one.
     sessions_server: String,
+    /// The IP address the local Song API listener binds to.
+    song_api_host: String,
+    /// The TCP port of the local Song API listener.
+    song_api_port: u16,
+    /// Optional bearer token required by Song API clients.
+    song_api_token: String,
+    /// Whether the Song API listener starts with Sonora.
+    song_api_auto_start: bool,
+    /// Whether the Song API serves the current track's artwork bytes.
+    song_api_share_artwork: bool,
     discord_presence: bool,
     discord_name: DiscordName,
     discord_show_paused: bool,
@@ -604,6 +614,12 @@ struct Values {
     /// scrobble to Last.fm on their own, and with both on every listen is counted twice.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     unscrobbled: BTreeSet<String>,
+    /// The percent of a track that has to play before the play is scrobbled, from 50 to 100.
+    /// Settings shows no control for it, so it is edited by hand.
+    scrobble_percent: u8,
+    /// Whether four minutes of listening scrobble a play however long the track is. Edited by
+    /// hand like `scrobble_percent`.
+    scrobble_four_minutes: bool,
     /// The keys the user chose for shortcuts under Settings, Keybinds, by shortcut id. A shortcut
     /// missing here keeps its defaults, and an empty list leaves it without a key.
     #[serde(
@@ -869,6 +885,11 @@ impl Default for Values {
             sessions_button: true,
             sessions_official: true,
             sessions_server: String::new(),
+            song_api_host: "127.0.0.1".to_owned(),
+            song_api_port: 8750,
+            song_api_token: String::new(),
+            song_api_auto_start: false,
+            song_api_share_artwork: false,
             discord_presence: false,
             discord_name: DiscordName::Sonora,
             discord_show_paused: false,
@@ -928,6 +949,8 @@ impl Default for Values {
             silenced_requirements: Vec::new(),
             scrobbling_off: BTreeSet::new(),
             unscrobbled: BTreeSet::new(),
+            scrobble_percent: scrobble::Threshold::default().percent,
+            scrobble_four_minutes: scrobble::Threshold::default().full_play,
             keybinds: BTreeMap::new(),
             appearance: Appearance::default(),
         }
@@ -1386,6 +1409,26 @@ impl AppSettings {
         &self.values.sessions_server
     }
 
+    pub fn song_api_host(&self) -> &str {
+        &self.values.song_api_host
+    }
+
+    pub fn song_api_port(&self) -> u16 {
+        self.values.song_api_port
+    }
+
+    pub fn song_api_token(&self) -> &str {
+        &self.values.song_api_token
+    }
+
+    pub fn song_api_auto_start(&self) -> bool {
+        self.values.song_api_auto_start
+    }
+
+    pub fn song_api_share_artwork(&self) -> bool {
+        self.values.song_api_share_artwork
+    }
+
     /// Whether the playing track is published to a local Discord client.
     pub fn discord_presence(&self) -> bool {
         self.values.discord_presence
@@ -1627,6 +1670,19 @@ impl AppSettings {
     /// Whether listens go to the scrobbling service with this slug once it is linked.
     pub fn scrobbling_on(&self, service: &str) -> bool {
         !self.values.scrobbling_off.contains(service)
+    }
+
+    /// How much of a track has to play before it is scrobbled, with the percent held within
+    /// [`scrobble::PERCENT_RANGE`] whatever a hand-edited settings file says.
+    pub fn scrobble_threshold(&self) -> scrobble::Threshold {
+        let range = scrobble::PERCENT_RANGE;
+        scrobble::Threshold {
+            percent: self
+                .values
+                .scrobble_percent
+                .clamp(*range.start(), *range.end()),
+            full_play: self.values.scrobble_four_minutes,
+        }
     }
 
     pub fn sidebar_width(&self) -> f32 {
@@ -2102,6 +2158,42 @@ impl AppSettings {
             return;
         }
         self.values.sessions_server = server;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_song_api_config(
+        &mut self,
+        host: impl Into<String>,
+        port: u16,
+        token: impl Into<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (host, token) = (host.into(), token.into());
+        if self.values.song_api_host == host
+            && self.values.song_api_port == port
+            && self.values.song_api_token == token
+        {
+            return;
+        }
+        self.values.song_api_host = host;
+        self.values.song_api_port = port;
+        self.values.song_api_token = token;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_song_api_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.values.song_api_auto_start == enabled {
+            return;
+        }
+        self.values.song_api_auto_start = enabled;
+        self.schedule_save(cx);
+    }
+
+    pub fn set_song_api_share_artwork(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.values.song_api_share_artwork == enabled {
+            return;
+        }
+        self.values.song_api_share_artwork = enabled;
         self.schedule_save(cx);
     }
 

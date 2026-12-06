@@ -9,11 +9,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Share the current track, playback state and synchronized lyrics with local apps.
+- Let local clients fetch the current track's cover as image bytes through the Song API.
 - Turn on Open at login in Settings → General to have Sonora start when you log in to your computer.
 - Pick the small picture on your Discord status: the service the song came from, the artist's picture or Sonora's icon. Click the badge on the status preview under Settings → Discord to choose.
 - Long song lists mark the playing song on the scrollbar while it is off screen, and clicking the mark scrolls to it.
 - Turn off Show album under Settings → Discord to leave the album line out of your Discord status.
 - On Deezer artist pages, your favorite songs include the ones the artist features on, and an Appears on row shows the releases they guest on.
+- Hover a title, artist or any other name cut short with an ellipsis to read it in full.
+- Create Plex smart playlists and edit the rules of the ones you already have from the playlists menu.
+- Classical albums from Navidrome group their movements under the name of each work, such as a symphony or suite.
 
 ### Changed
 
@@ -21,9 +26,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Keep provider credentials out of Song API snapshots and restrict tokenless access to local origins.
+- Mask the Song API token in Settings and build copied endpoint URLs from saved configuration.
 - Lyrics from LRCLIB no longer run seconds behind the song on tracks where its word timing is off.
 - Deezer songs by several artists credit all of them again, not only the first.
 - On Linux, a title or lyric with a character none of your fonts has no longer makes Sonora load every installed font and keep it in memory, which took close to 200 MB on a computer with many fonts.
+- Background vocals in lyrics from Navidrome and other Subsonic servers keep the spaces between their words.
+- With Row height set to Compact, song lists show artists in their own column again instead of under the title, and their rows are as short as they used to be.
+- When songs of one album each have their own cover, your Discord status shows each song's cover instead of keeping the first one for the whole album.
 
 ## [0.52.0] - 2026-12-05
 
