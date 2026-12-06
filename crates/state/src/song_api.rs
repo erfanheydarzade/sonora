@@ -486,9 +486,6 @@ async fn run_server(
         }
     }
 }
-        }
-    }
-}
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 struct SongSnapshot {
