@@ -3152,10 +3152,16 @@ impl AppSettings {
         self.store.clone()
     }
 
-    /// Writes any runtime state not yet on disk before the app exits, waiting for a write
+    /// Writes pending preferences and runtime state before the app exits, waiting for a write
     /// already under way.
     pub fn save_state_on_quit(&mut self, cx: &mut Context<Self>) {
-        cx.on_app_quit(|this, _| {
+        cx.on_app_quit(|this, cx| {
+            // A pending debounce is dropped when its task is cancelled, so flush preferences
+            // synchronously before the app quits.
+            this.save = None;
+            if let SettingsSave::Retry(error) = this.save_now(cx) {
+                log::error!("settings: cannot save settings on quit: {error}");
+            }
             this.save_state = None;
             this.save_position = None;
             if this.state_changed {
@@ -3914,6 +3920,24 @@ mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn local_folders_survive_a_settings_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.json");
+        let folders = vec![root.path().join("Music"), root.path().join("Archive")];
+        let values = Values {
+            local_folders: folders.clone(),
+            ..Values::default()
+        };
+        let bytes = serde_json::to_vec_pretty(&values).unwrap();
+
+        save_settings(&path, &bytes, None).expect("settings save");
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+
+        assert_eq!(settings.local_folders(), folders.as_slice());
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_json_after_a_restart() {
