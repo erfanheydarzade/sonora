@@ -895,7 +895,6 @@ fn peer_is_loopback(peer: SocketAddr) -> bool {
         }
     }
 }
-}
 
 async fn handle_connection(
     stream: TcpStream,
