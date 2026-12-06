@@ -263,9 +263,7 @@ impl SongApi {
             generation: self.generation.clone(),
             status_lock: self.status_lock.clone(),
         };
-        let supervisor = self
-            .io
-            .spawn(run_server_supervisor(receiver, resources));
+        let supervisor = self.io.spawn(run_server_supervisor(receiver, resources));
         self.server = Some(ServerTask {
             commands,
             supervisor,
