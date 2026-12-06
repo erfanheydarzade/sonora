@@ -432,7 +432,8 @@ impl SettingsView {
         })
         .detach();
         let song_api = Sonora::global(cx).song_api.clone();
-        cx.observe(&song_api, |this, _, cx| this.remeasure(cx)).detach();
+        cx.observe(&song_api, |this, _, cx| this.remeasure(cx))
+            .detach();
         cx.observe(&playback, |_, _, cx| cx.notify()).detach();
         playback.update(cx, |playback, cx| playback.measure_storage(cx));
         let trail = router::trail(cx);
