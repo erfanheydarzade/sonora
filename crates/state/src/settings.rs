@@ -3234,10 +3234,9 @@ impl AppSettings {
             if current
                 .as_deref()
                 .is_some_and(|current| overrides(current, &bytes))
+                && let Some(cx) = cx.take()
             {
-                if let Some(cx) = cx.take() {
-                    Toasts::show(Outcome::Warning, "toast-settings-overwritten", cx);
-                }
+                Toasts::show(Outcome::Warning, "toast-settings-overwritten", cx);
             }
             return SettingsSave::Complete;
         }
