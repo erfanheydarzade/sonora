@@ -307,6 +307,7 @@ jobs:
         shell: bash
         env:
           NIGHTLY: ${{ inputs.nightly }}
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
             version="$RELEASE_TAG"
@@ -807,6 +808,8 @@ jobs:
       - name: name the artifact
         id: meta
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
         run: |
           if [ -n "$RELEASE_TAG" ]; then
             version="$RELEASE_TAG"
