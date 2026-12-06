@@ -4,8 +4,8 @@ use std::{
     io::{self, Read},
     net::{IpAddr, SocketAddr},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex as StdMutex, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -17,7 +17,7 @@ use serde::Serialize;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufStream},
     net::{TcpListener, TcpStream},
-    sync::{broadcast, watch, Mutex}, 
+    sync::{Mutex, broadcast, watch},
     task::{JoinHandle, JoinSet},
 };
 use tokio_tungstenite::{
@@ -93,7 +93,7 @@ pub struct SongApi {
     status: SongApiStatus,
     status_tx: watch::Sender<SongApiStatus>,
     _status_task: Option<Task<()>>,
-    server: Option<ServerTask>, 
+    server: Option<ServerTask>,
 }
 
 impl SongApi {
@@ -292,7 +292,7 @@ impl SongApi {
             *latest = Versioned {
                 revision,
                 snapshot: Arc::new(next.clone()),
-            }; 
+            };
         }
 
         let message = ApiMessage {
@@ -512,7 +512,6 @@ impl From<Track> for TrackMetadata {
         let artwork_source = track.cover.map(|cover| cover.to_string());
         let artwork = artwork_source.as_deref().and_then(public_artwork);
 
-
         Self {
             id: track.id.as_ref().map(ToString::to_string),
             title: track.name,
@@ -600,7 +599,7 @@ fn snapshot(playback: &Entity<Playback>, lyrics: &Entity<Lyrics>, cx: &App) -> S
             PlaybackState::Loading => "loading",
             PlaybackState::Idle => "stopped",
             PlaybackState::Failed(_) => "error",
-        }, 
+        },
     };
     let lyrics = lyrics.read(cx).current().map(lyrics_snapshot);
 
@@ -748,7 +747,9 @@ fn loopback_host(host: &str) -> bool {
         .and_then(|host| host.strip_suffix(']'))
         .unwrap_or(host);
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// Whether a browser Origin belongs to a page served from this computer.
@@ -777,7 +778,9 @@ fn host_allowed(authority: &str) -> bool {
             }
             host
         }
-        None => authority.split_once(':').map_or(authority, |(host, _)| host),
+        None => authority
+            .split_once(':')
+            .map_or(authority, |(host, _)| host),
     };
     loopback_host(host)
 }
@@ -831,12 +834,7 @@ async fn read_request_head(
     let mut headers = HashMap::new();
     loop {
         let mut line = String::new();
-        let read = read_header_line(
-            stream,
-            &mut line,
-            MAX_HEADER_BYTES - header_bytes,
-        )
-        .await?;
+        let read = read_header_line(stream, &mut line, MAX_HEADER_BYTES - header_bytes).await?;
         anyhow::ensure!(read != 0, "incomplete HTTP headers");
         header_bytes += read;
         if line == "\r\n" || line == "\n" {
@@ -849,7 +847,6 @@ async fn read_request_head(
 
     Ok(Some((request_line, headers)))
 }
-
 
 fn bind_address(host: &str, port: u16) -> Result<SocketAddr, String> {
     let ip = host
@@ -919,16 +916,13 @@ async fn handle_connection(
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let query_token = query_value(query, "token");
 
-
     // Without a token, allow only loopback clients and pages running on this computer.
     if token.is_empty()
         && (!peer_loopback
             || headers
                 .get("origin")
                 .is_some_and(|origin| !origin_allowed(origin))
-            || headers
-                .get("host")
-                .is_none_or(|host| !host_allowed(host)))
+            || headers.get("host").is_none_or(|host| !host_allowed(host)))
     {
         return Ok(respond(
             &mut stream,
@@ -938,7 +932,6 @@ async fn handle_connection(
         )
         .await?);
     }
-
 
     if method == "OPTIONS" {
         return Ok(respond(&mut stream, "204 No Content", "application/json", "").await?);
@@ -1069,7 +1062,6 @@ async fn handle_connection(
         };
     }
 
-
     let body = match path {
         "/api/v1/current" => serde_json::to_string(&*latest_snapshot(&latest))?,
         "/api/v1/lyrics" => serde_json::to_string(&latest_snapshot(&latest).lyrics)?,
@@ -1195,7 +1187,6 @@ fn artwork_content_type(bytes: &[u8]) -> anyhow::Result<&'static str> {
     })
 }
 
-
 async fn respond(
     stream: &mut BufStream<TcpStream>,
     status: &str,
@@ -1225,7 +1216,12 @@ async fn respond_bytes(
         stream.flush().await
     })
     .await
-    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "timed out writing an HTTP response"))?
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "timed out writing an HTTP response",
+        )
+    })?
 }
 
 /// Sends one WebSocket message, dropping clients that stop reading for too long.
@@ -1533,14 +1529,9 @@ mod tests {
         assert_eq!(event_for(&playing, &seeked), "seek");
     }
 
-
     #[test]
     fn tokenless_mode_recognizes_loopback_peers() {
-        for address in [
-            "127.0.0.1:8750",
-            "[::1]:8750",
-            "[::ffff:127.0.0.1]:8750",
-        ] {
+        for address in ["127.0.0.1:8750", "[::1]:8750", "[::ffff:127.0.0.1]:8750"] {
             assert!(
                 peer_is_loopback(address.parse().unwrap()),
                 "{address} should be loopback"
