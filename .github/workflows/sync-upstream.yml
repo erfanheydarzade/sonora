@@ -28,11 +28,16 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Fetch upstream and fork branches
+      - name: Configure Git
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream https://github.com/sonorahq/sonora.git
+
+      - name: Fetch upstream and fork main
+        run: |
           git fetch --no-tags upstream main
-          git fetch --no-tags origin main feature/song-api
+          git fetch --no-tags origin main
 
       - name: Fast-forward the fork main branch
         shell: bash
@@ -53,39 +58,95 @@ jobs:
             git push origin main
           fi
 
-      - name: Update the Song API pull request branch
+      - name: Find open upstream pull requests from this fork
         shell: bash
         run: |
           set -euo pipefail
-          git checkout -B feature/song-api origin/feature/song-api
+          python3 - <<'PY' > "$RUNNER_TEMP/pr-branches"
+          import json
+          import urllib.request
 
-          if ! git merge --no-edit upstream/main; then
-            conflicts="$(git diff --name-only --diff-filter=U || true)"
-            git merge --abort || true
-            {
-              echo "## Upstream sync found merge conflicts"
-              echo
-              echo "The PR branch was left unchanged. These files need a manual resolution:"
-              echo
-              if [[ -n "$conflicts" ]]; then
-                while IFS= read -r file; do
-                  echo "- `$file`"
-                done <<< "$conflicts"
-              else
-                echo "- Git reported a merge conflict, but did not list paths."
+          url = "https://api.github.com/repos/sonorahq/sonora/pulls?state=open&per_page=100"
+          request = urllib.request.Request(
+              url,
+              headers={"Accept": "application/vnd.github+json", "User-Agent": "sonora-upstream-sync"},
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              pull_requests = json.load(response)
+
+          branches = {
+              pr["head"]["ref"]
+              for pr in pull_requests
+              if pr.get("base", {}).get("ref") == "main"
+              and pr.get("head", {}).get("repo")
+              and pr["head"]["repo"].get("full_name") == "erfanheydarzade/sonora"
+          }
+
+          for branch in sorted(branches):
+              print(branch)
+          PY
+
+          {
+            echo "## Open pull request branches"
+            echo
+            if [[ -s "$RUNNER_TEMP/pr-branches" ]]; then
+              sed 's/^/- /' "$RUNNER_TEMP/pr-branches"
+            else
+              echo "No open pull requests from this fork target upstream/main."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Merge upstream main into each open PR branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+
+          while IFS= read -r branch; do
+            [[ -n "$branch" ]] || continue
+            echo "::group::Sync $branch"
+
+            if ! git fetch --no-tags origin "refs/heads/$branch:refs/remotes/origin/$branch"; then
+              echo "::warning::Could not fetch $branch; it may have been deleted."
+              echo "::endgroup::"
+              continue
+            fi
+
+            git checkout -B "$branch" "refs/remotes/origin/$branch"
+
+            if git merge --no-edit upstream/main; then
+              if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/remotes/origin/$branch")" ]]; then
+                git push origin "HEAD:refs/heads/$branch"
               fi
-              echo
-              echo "After resolving the conflict, the next scheduled run will continue syncing."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+              echo "Updated $branch."
+            else
+              conflicts="$(git diff --name-only --diff-filter=U || true)"
+              git merge --abort || true
+              failed=1
+              {
+                echo "### Merge conflict in `$branch`"
+                echo
+                if [[ -n "$conflicts" ]]; then
+                  while IFS= read -r file; do
+                    echo "- `$file`"
+                  done <<< "$conflicts"
+                else
+                  echo "Git reported a conflict but did not list paths."
+                fi
+                echo
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::Upstream changes conflict with $branch. The remote branch was left unchanged."
+            fi
 
-          if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/feature/song-api)" ]]; then
-            git push origin HEAD:feature/song-api
+            echo "::endgroup::"
+          done < "$RUNNER_TEMP/pr-branches"
+
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
           fi
 
           {
             echo "## Upstream sync completed"
             echo
-            echo "Both the fork's main branch and feature/song-api are up to date with upstream/main."
+            echo "The fork main branch and all fetched open PR branches were checked against upstream/main."
           } >> "$GITHUB_STEP_SUMMARY"
