@@ -39,17 +39,27 @@ jobs:
           git fetch --no-tags upstream main
           git fetch --no-tags origin main
 
-      - name: Fast-forward the fork main branch
+      - name: Merge upstream into the fork main branch
         shell: bash
         run: |
           set -euo pipefail
           git checkout -B main origin/main
 
-          if ! git merge --ff-only upstream/main; then
+          if ! git merge --no-edit upstream/main; then
+            conflicts="$(git diff --name-only --diff-filter=U || true)"
+            git merge --abort || true
             {
-              echo "## Upstream sync needs attention"
+              echo "## Upstream sync found a conflict in the fork main branch"
               echo
-              echo "The fork's main branch has diverged from upstream/main. No force-push was attempted."
+              if [[ -n "$conflicts" ]]; then
+                while IFS= read -r file; do
+                  echo "- `$file`"
+                done <<< "$conflicts"
+              else
+                echo "Git reported a conflict but did not list paths."
+              fi
+              echo
+              echo "The remote main branch was left unchanged."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
