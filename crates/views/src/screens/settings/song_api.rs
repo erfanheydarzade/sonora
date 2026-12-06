@@ -142,8 +142,7 @@ impl SettingsView {
                 .into_any_element(),
         );
 
-        let (rest_url, websocket_url, rest_copy_url, websocket_copy_url) =
-            self.song_api_urls(cx);
+        let (rest_url, websocket_url, rest_copy_url, websocket_copy_url) = self.song_api_urls(cx);
         let rest_copy = Button::new("song-api-copy-rest")
             .secondary()
             .small()
@@ -288,7 +287,11 @@ impl SettingsView {
         let token_edited = token_draft != self.song_api_token_initial;
         let host = if host_edited { host_draft } else { saved_host };
         let port_text = if port_edited { port_draft } else { saved_port };
-        let token = if token_edited { token_draft } else { saved_token };
+        let token = if token_edited {
+            token_draft
+        } else {
+            saved_token
+        };
         let valid_host = host.parse::<IpAddr>().is_ok();
         let port = port_text.parse::<u16>().ok().filter(|port| *port != 0);
 
@@ -314,7 +317,6 @@ impl SettingsView {
             .update(cx, |input, cx| input.set_text(port.to_string(), cx));
         self.song_api_token
             .update(cx, |input, cx| input.set_text(token.clone(), cx));
-
 
         self.settings.update(cx, |settings, cx| {
             settings.set_song_api_config(host, port, token, cx);
