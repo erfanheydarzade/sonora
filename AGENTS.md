@@ -85,8 +85,7 @@ sonora → views → state → logic → lyrics → music → sound
 
 - **Reuse before you build.** Check `crates/ui/src/lib.rs`, `crates/views/src/shared/` and
   `crates/views/src/chrome/` first, and extend an element with a builder method rather than
-  writing a sibling. New elements copy the shape of `ui/src/button.rs`, including the
-  `mem::take` and `refine` of caller styles.
+  writing a sibling.
 - **Never call the Spotify Web API.** No `reqwest` to `api.spotify.com`, no client secret, no
   `rspotify`. Spotify data comes from spclient through `spotifyapis`, and auth uses Spotify's own
   client id in `crates/spotify/src/auth.rs`.
@@ -116,7 +115,9 @@ sonora → views → state → logic → lyrics → music → sound
 - **Generated files are regenerated, never edited.** App icons come from
   `scripts/generate-icons.py`, `docs/THIRD-PARTY.md` from `scripts/generate-notices.py`, the README
   translation table from `scripts/i18n-coverage.py`.
-- **Do not add tests unless asked.** Offering is fine. Existing tests are `#[cfg(test)] mod tests`
+- **Add only useful tests.** A test earns its place when it pins down a rule, a parser, a tricky
+  edge case or a bug that could come back. Leave out tests that restate the code or only raise
+  coverage. Existing tests are `#[cfg(test)] mod tests`
   at the bottom of the file they cover. Accessibility regression tests in
   `crates/ui/tests/a11y_tree.rs` are the exception: extend them with every new primitive.
 
@@ -147,6 +148,17 @@ sonora → views → state → logic → lyrics → music → sound
   behaviour does, `views` when drawing does, and `logic` holds the rules both apps share. A type
   answers questions about itself (`Origin::shelf`, `Subject::is_song`, `MusicProvider::kind`)
   instead of every caller deriving the answer.
+- **UI is composed from elements.** Whatever a screen places is an element: a
+  `#[derive(IntoElement)]` struct with builder methods and `impl RenderOnce`, shaped like
+  `ui/src/button.rs` down to the `mem::take` and `refine` of caller styles. Its constructor takes only what it cannot exist without, and every option
+  is a builder method. State that outlives a frame lives in an `Entity` with `impl Render`, or
+  per element in `window.use_keyed_state`. When screens repeat the same calls in `render` to keep
+  something in step, that sequence becomes one element that owns it, the way `shared::page::Page` owns
+  the scroller, the frame and the table viewport of every page. Behaviour that draws nothing is a
+  method on the type it acts on, through an extension trait when that type lives in another
+  crate (`table.play(row)` from `TrackTable`). A module holds one job and is named after it.
+  Free functions are for pure maths and formatting, and for private helpers below the element
+  that uses them.
 
 ## Building and checks
 
@@ -232,7 +244,7 @@ nobody can see needs none.
 ## Changelog
 
 `CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Add to
-`## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one short
-line saying what someone using Sonora can now do, since the notes are posted to Discord. Leave out
-implementation details and any work no user can observe. Cutting a release is the
-`release-sonora` skill.
+`## [Unreleased]` as features land, under `Added`, `Changed` or `Fixed`. Each entry is one line
+of about ten words at most saying what someone using Sonora can now do, since the notes are posted
+to Discord. Leave out implementation details and any work no user can observe. Cutting a release is
+the `release-sonora` skill.

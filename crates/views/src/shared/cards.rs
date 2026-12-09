@@ -5,10 +5,10 @@ use music::{
     Album, ArtistRef, Genre, GenreItem, ItemId, Playlist, ReleaseType, SavedArtist, Track,
 };
 use router::{Destination, navigate};
-use state::{Origin, Playback, Sonora};
-use ui::{ActiveTheme as _, Card, InlineLinks, Pinnable, Text, Theme};
+use state::{Folder, Origin, Playback, Sonora};
+use ui::{ActiveTheme as _, Card, InlineLinks, Pin, PinKind, Pinnable, Text, Theme};
 
-use crate::shared::cells;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::menus::{CardMenu, Item};
 use crate::shared::pins::Pinned as _;
 
@@ -46,8 +46,6 @@ pub(crate) fn told_album_card(
     let origin = album_origin(album);
     let pin = album.pin();
     let opened = SharedString::from(album.id.text());
-    let toggled = playback.clone();
-    let warmed = playback.clone();
 
     Card::new(id, SharedString::from(album.name.clone()))
         .aria_description(spoken_caption([
@@ -66,13 +64,7 @@ pub(crate) fn told_album_card(
             album.artists.clone(),
             cx.theme(),
         ))
-        .play(playing, {
-            let origin = origin.clone();
-            move |_, _, cx| {
-                toggled.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
-            }
-        })
-        .warm(move |_, cx| warmed.update(cx, |playback, cx| playback.warm_origin(&origin, cx)))
+        .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Album(opened.clone()), cx))
         .menu(CardMenu::opener(
             Item::Album(album.clone()),
@@ -91,8 +83,6 @@ pub(crate) fn playlist_card(
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = playlist.pin();
     let opened = SharedString::from(playlist.id.text());
-    let toggled = playback.clone();
-    let warmed = playback.clone();
 
     Card::new(id, SharedString::from(playlist.name.clone()))
         .aria_description(SharedString::from(playlist.owner.clone()))
@@ -105,19 +95,59 @@ pub(crate) fn playlist_card(
         .weight(FontWeight::SEMIBOLD)
         .underline()
         .meta(ui::ClippedText::new("meta", playlist.owner.clone()))
-        .play(playing, {
-            let origin = origin.clone();
-            move |_, _, cx| {
-                toggled.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
-            }
-        })
-        .warm(move |_, cx| warmed.update(cx, |playback, cx| playback.warm_origin(&origin, cx)))
+        .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Playlist(opened.clone()), cx))
         .menu(CardMenu::opener(
             Item::Playlist(playlist.clone()),
             playback.clone(),
         ))
         .when_some(pin, Pinnable::pin)
+}
+
+/// A folder among the playlists it sits with. It wears the cover of a playlist inside it under
+/// a folder glyph, so it cannot pass for that playlist, and it opens rather than plays.
+pub(crate) fn folder_card(
+    id: impl Into<ElementId>,
+    folder: &Folder,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> Card {
+    let pin = folder_pin(folder, cx);
+    let opened = SharedString::from(folder.id.text());
+    let covered = pin.cover.is_some();
+
+    Card::new(id, SharedString::from(folder.name.clone()))
+        .aria_description(t!("kind-folder"))
+        .cover(pin.cover.clone())
+        .fallback(PinKind::Folder.icon())
+        .when(covered, |card| card.glyph(PinKind::Folder.icon()))
+        .weight(FontWeight::SEMIBOLD)
+        .underline()
+        .meta(holding(folder))
+        .press(move |_, _, cx| navigate(Destination::Folder(opened.clone()), cx))
+        .menu(CardMenu::opener(
+            Item::Folder(pin.clone()),
+            playback.clone(),
+        ))
+        .pin(pin)
+}
+
+/// The pin of a folder, wearing the cover its card shows.
+pub(crate) fn folder_pin(folder: &Folder, cx: &App) -> Pin {
+    let cover = Sonora::global(cx).library.read(cx).folder_cover(&folder.id);
+    Pin::new(PinKind::Folder, folder.id.to_string(), folder.name.clone()).cover(cover)
+}
+
+/// What sits directly inside a folder, as its card and page caption it.
+pub(crate) fn holding(folder: &Folder) -> SharedString {
+    let playlists = t!("count-playlists", count = folder.playlists());
+    match folder.folders() {
+        0 => playlists,
+        folders => SharedString::from(format!(
+            "{playlists} {BULLET} {}",
+            t!("count-folders", count = folders)
+        )),
+    }
 }
 
 /// The cover the library has for one of the listener's playlists, such as the mosaic it painted
@@ -175,7 +205,7 @@ pub(crate) fn track_artists(
     track: &Track,
     theme: &Theme,
 ) -> InlineLinks {
-    cells::artist_links(
+    InlineLinks::artists(
         id,
         &track.artist_refs,
         track.artists.clone(),
@@ -247,16 +277,6 @@ pub(crate) enum ReleaseFilter {
 
 impl ReleaseFilter {
     const ALL: [Self; 4] = [Self::All, Self::Singles, Self::Albums, Self::Eps];
-
-    /// The element id of the filter's pill.
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::All => "release-filter-all",
-            Self::Albums => "release-filter-albums",
-            Self::Singles => "release-filter-singles",
-            Self::Eps => "release-filter-eps",
-        }
-    }
 
     /// The pill's label, resolved for the active language.
     pub(crate) fn label(self) -> SharedString {
@@ -415,7 +435,7 @@ pub(crate) fn released(
         .cloned()
         .collect();
     let named = !credited.is_empty() || !fallback.is_empty();
-    let artists = cells::artist_links(id, &credited, fallback, muted)
+    let artists = InlineLinks::artists(id, &credited, fallback, muted)
         .text_size(small)
         .truncate();
 
@@ -498,8 +518,6 @@ pub(crate) fn artist_card(
     let playing = playback.read(cx).engaged(&origin, cx);
     let pin = artist.pin();
     let opened = SharedString::from(artist.id.text());
-    let toggled = playback.clone();
-    let warmed = playback.clone();
 
     Card::new(id, SharedString::from(artist.name.clone()))
         .cover(artist.cover.clone())
@@ -509,19 +527,24 @@ pub(crate) fn artist_card(
         .weight(FontWeight::SEMIBOLD)
         .underline()
         .meta(i18n::lookup("artist-eyebrow", None))
-        .play(playing, {
-            let origin = origin.clone();
-            move |_, _, cx| {
-                toggled.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
-            }
-        })
-        .warm(move |_, cx| warmed.update(cx, |playback, cx| playback.warm_origin(&origin, cx)))
+        .map(|card| playable(card, origin, playing, playback))
         .press(move |_, _, cx| navigate(Destination::Artist(opened.clone()), cx))
         .menu(CardMenu::opener(
             Item::Artist(artist.clone()),
             playback.clone(),
         ))
         .when_some(pin, Pinnable::pin)
+}
+
+/// Wires a card's play button and hover warm-up to `origin`.
+fn playable(card: Card, origin: Origin, playing: bool, playback: &Entity<Playback>) -> Card {
+    let toggled = playback.clone();
+    let warmed = playback.clone();
+    let warm = origin.clone();
+    card.play(playing, move |_, _, cx| {
+        toggled.update(cx, |playback, cx| playback.toggle_origin(&origin, cx));
+    })
+    .warm(move |_, cx| warmed.update(cx, |playback, cx| playback.warm_origin(&warm, cx)))
 }
 
 #[cfg(test)]

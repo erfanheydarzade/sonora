@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use music::{
-    Album, ArtistRef, Genre, GenreItem, GenreSection, ItemId, Playlist, ReleaseType, SavedArtist,
-    Track, TrackId, calendar,
+    Album, ArtistRef, Credit, Genre, GenreItem, GenreSection, ItemId, Playlist, ReleaseType,
+    SavedArtist, Track, TrackId, calendar,
 };
 use serde_json::Value;
 
@@ -92,6 +92,26 @@ pub fn decimal(value: &Value, key: &str) -> Option<f64> {
 /// The items of a paged answer. Favorites and playlist items come wrapped in an object with
 /// `item` beside `created` or `dateAdded`, and the wrapper is kept so the caller can read when
 /// the item was added.
+/// One row of a collection folder: a playlist by its uuid, or a folder by id and name.
+pub enum Filed {
+    Playlist(String),
+    Folder { id: String, name: String },
+}
+
+/// Reads one row of a `my-collection/playlists/folders` listing. A row of any other kind, such
+/// as a mix, is left out.
+pub fn filed(row: &Value) -> Option<Filed> {
+    let data = row.get("data")?;
+    match text(row, "itemType")? {
+        "FOLDER" => Some(Filed::Folder {
+            id: text(data, "id")?.to_owned(),
+            name: text(data, "name").unwrap_or_default().to_owned(),
+        }),
+        "PLAYLIST" => Some(Filed::Playlist(text(data, "uuid")?.to_owned())),
+        _ => None,
+    }
+}
+
 pub fn items(page: &Value) -> &[Value] {
     page.get("items")
         .and_then(Value::as_array)
@@ -140,6 +160,34 @@ pub fn thumbnail_at(url: &str, edge: u32) -> Option<String> {
     };
     let side = sizes.iter().find(|side| **side >= edge)?;
     Some(format!("{TIDAL_IMAGES}{path}/{side}x{side}.jpg"))
+}
+
+/// A track's credits as `/tracks/{id}/credits` lists them: one group per role, such as
+/// `Producer` or `Mastering Engineer`, each naming its people by artist id.
+pub fn credits(answer: &Value) -> Vec<Credit> {
+    answer
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| {
+            let role = text(group, "type")
+                .map(Credit::role_name)
+                .unwrap_or_default();
+            group
+                .get("contributors")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(move |person| {
+                    Some(Credit {
+                        name: text(person, "name")?.to_owned(),
+                        role: role.clone(),
+                        id: person.get("id").and_then(id).map(ItemId::provider),
+                        section: None,
+                    })
+                })
+        })
+        .collect()
 }
 
 /// A track out of a bare or wrapped track object. Videos, which share playlists and mixes
@@ -196,6 +244,9 @@ pub fn track(wrapper: &Value) -> Option<Track> {
         ..Track::default()
     };
     track.mark_subtitle(&subtitle);
+    if value.get("ai").and_then(Value::as_bool) == Some(true) {
+        track.meta.edit(|meta| meta.ai = true);
+    }
     Some(track)
 }
 
@@ -429,6 +480,7 @@ pub fn page_sections(page: &Value, user_id: &str) -> Vec<GenreSection> {
             (!cards.is_empty()).then_some(GenreSection {
                 title,
                 items: cards,
+                more: None,
             })
         })
         .collect()

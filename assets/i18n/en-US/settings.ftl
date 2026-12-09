@@ -145,10 +145,6 @@ settings-motion = Reduce motion
 settings-motion-detail = Skip interface animations and transitions
 settings-pace = Animation speed
 settings-pace-detail = How fast interface animations play
-settings-saver = Throttle inactive window
-settings-saver-detail = Changes apply after restarting Sonora.
-settings-saver-lower = Lower the frame cap
-settings-saver-higher = Raise the frame cap
 settings-corners = Corners
 settings-corners-detail = How rounded surfaces and controls are
 settings-page-width = Page width
@@ -175,11 +171,9 @@ settings-provider = Provider
 settings-provider-detail = The provider Sonora opens on launch
 settings-provider-last-used = Last used
 settings-provider-account = { $provider } · { $account }
-settings-entries = Sidebar entries
-settings-entries-detail = The sections listed in the sidebar
-settings-entries-pick = Choose entries
 settings-row-size = Row height
 settings-row-size-detail = How tall the rows of song lists stand
+settings-panels-detail = Arrange the title bar, the sidebar and the player bar
 settings-language = Language
 settings-language-detail = The language Sonora uses across the interface
 settings-language-system = System
@@ -263,6 +257,8 @@ settings-normalisation-detail = Keeps tracks at a consistent volume
 settings-gapless = Gapless playback
 settings-sponsorblock = SponsorBlock
 settings-sponsorblock-detail = Uses SponsorBlock to skip community-marked sponsors, self-promotion and non-music sections on YouTube Music
+settings-skip-ai-music = Block AI music
+settings-skip-ai-music-detail = Takes songs your streaming service or a community list marks as made by AI out of the queue and radio. A song you start yourself still plays
 settings-gapless-detail = Runs one track into the next without a pause, the way an album was sequenced
 settings-keep-tracks = Keep played tracks
 settings-keep-tracks-detail = Saves what you play, locked to this computer, so playing it again downloads nothing. Turning this off deletes it and leaves your downloads alone. Spotify follows a change the next time Sonora starts
@@ -354,7 +350,7 @@ settings-widevine-fetch = Download
 settings-widevine-uninstall = Uninstall
 settings-soloist = Use Soloist
 settings-soloist-detail = Soloist is the player Spotify publishes itself. It plays on accounts the built-in player is refused on, and in lossless. It needs Spotify Premium and an API key of your own.
-settings-soloist-on-detail = Spotify plays through Soloist, which sends sound straight to the system output. The equalizer, the visualizer and the output settings only reach local files, and Sonora leaves the Spotify Connect device list to Soloist.
+settings-soloist-on-detail = Spotify plays through Soloist, which sends sound straight to the output device. The equalizer, the visualizer and the other output settings only reach local files, and Sonora leaves the Spotify Connect device list to Soloist.
 settings-soloist-off = Not set up
 settings-soloist-setting-up = Setting up…
 settings-soloist-ready = Version { $version }
@@ -571,7 +567,6 @@ motion-never = Never
 pace-slow = Slow
 pace-base = Standard
 pace-quick = Quick
-saver-off = Off
 
 update-available = Sonora { $version } is out
 update-detail = You are on { $running }. Read what changed, or update now.
@@ -630,6 +625,7 @@ settings-downloading = Downloading…
 settings-installing = Installing…
 
 settings-space-used = Space used
+
 
 # Song API
 settings-group-song-api = Song API

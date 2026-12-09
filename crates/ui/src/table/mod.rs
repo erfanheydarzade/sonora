@@ -19,15 +19,16 @@ use i18n::t;
 use crate::artwork::{PREFETCH_REACH, Prefetch, artwork_epoch};
 use crate::drag::{Edge, drop_gap, drop_marker};
 use crate::filters::FilterChange;
-use crate::glass::{bar_surface, blurring, popover_surface};
+use crate::glass::{Glass as _, blurring};
 use crate::input::SelectAll;
+use crate::layout::Steady;
 use crate::menu::{Menu, MenuItem};
 use crate::metrics::{Metrics, Text, snapped, text_width};
 use crate::motion::Glowing as _;
 use crate::pin::{DraggedPin, Pin, Pinnable, Spot};
 use crate::popup::Popup;
 use crate::scrollbar::Scrollbar;
-use crate::scroller::middle_scroll;
+use crate::scroller::MiddleScrolling as _;
 use crate::skeleton::Skeleton;
 use crate::theme::ActiveTheme as _;
 use crate::tooltip::{ClippedText, Perch, Tipped as _};
@@ -122,6 +123,9 @@ pub struct Cell<F> {
     /// Whether section headings stand over the rows, so a cell can leave out what its heading
     /// already says.
     pub sectioned: bool,
+    /// The row's place among the shown rows the source numbers, from zero. It equals `display`
+    /// unless rows the source leaves unnumbered, such as folders, come before it.
+    pub place: usize,
 }
 
 impl<F> Cell<F> {
@@ -135,6 +139,23 @@ impl<F> Cell<F> {
 
     pub fn middle(&self) -> Div {
         self.box_of(div()).flex().items_center()
+    }
+
+    /// The same cell without its field, for an element that picks its frame only as it renders.
+    pub fn bare(&self) -> Cell<()> {
+        Cell {
+            field: (),
+            width: self.width,
+            height: self.height,
+            align: self.align,
+            display: self.display,
+            row: self.row,
+            carries: self.carries.as_ref().map(|_| ()),
+            tipped: self.tipped,
+            stacked: self.stacked,
+            sectioned: self.sectioned,
+            place: self.place,
+        }
     }
 
     fn box_of(&self, base: Div) -> Div {
@@ -252,6 +273,24 @@ pub trait TableSource: 'static {
         }
     }
 
+    /// Whether `row` shows at all, before any search or filter. A row that belongs elsewhere,
+    /// as a playlist listed inside its folder, answers `false`.
+    fn listed(&self, _row: usize, _cx: &App) -> bool {
+        true
+    }
+
+    /// Whether `row` comes before every row that does not, whichever way the table is sorted,
+    /// as a folder leads the playlists beside it.
+    fn leads(&self, _row: usize, _cx: &App) -> bool {
+        false
+    }
+
+    /// Whether `row` takes a number in the index column. A row that does not, as a folder
+    /// among playlists, leaves the count to the rows after it.
+    fn numbered(&self, _row: usize, _cx: &App) -> bool {
+        true
+    }
+
     fn matches(&self, _row: usize, _query: &str, _cx: &App) -> bool {
         true
     }
@@ -358,7 +397,7 @@ enum Slot {
 pub struct TableDelegate<S: TableSource> {
     source: S,
     columns: Vec<Resolved<S::Field>>,
-    width: Pixels,
+    width: Steady,
     layout: Layout,
     heads: Vec<Pixels>,
     measured: Option<(i18n::Language, Pixels, SharedString)>,
@@ -373,7 +412,12 @@ pub struct TableDelegate<S: TableSource> {
     /// Set when a search was cleared, so the next render scrolls whatever row is selected by
     /// then back into view. A new search before that render drops it.
     pending_reveal: bool,
+    /// The source rows in display order with the filters and the limit applied but not the
+    /// search. `order` is these rows while nothing is searched.
+    kept: Vec<usize>,
     order: Vec<usize>,
+    /// The displayed places of the rows the source leaves unnumbered, in order.
+    unnumbered: Vec<usize>,
     /// The headings drawn between the rows, in display order. Only the source's own order has
     /// any, since sorting scatters a section across the table.
     headings: Vec<Heading>,
@@ -399,7 +443,7 @@ impl<S: TableSource> TableDelegate<S> {
         let mut delegate = Self {
             source,
             columns,
-            width,
+            width: Steady::new(width),
             layout: Layout::default(),
             heads,
             measured: None,
@@ -410,7 +454,9 @@ impl<S: TableSource> TableDelegate<S> {
             sort: None,
             query: String::new(),
             pending_reveal: false,
+            kept: Vec::new(),
             order: Vec::new(),
+            unnumbered: Vec::new(),
             headings: Vec::new(),
             limit: None,
             revision: 0,
@@ -474,9 +520,14 @@ impl<S: TableSource> TableDelegate<S> {
         self
     }
 
-    pub fn set_width(&mut self, width: Pixels, cx: &App) {
-        self.width = width;
+    /// Lays the columns out for `width`. A change under half a pixel is rounding noise and
+    /// leaves them alone, and the answer says whether they were laid out again.
+    pub fn set_width(&mut self, width: Pixels, cx: &App) -> bool {
+        if !self.width.follow(width) {
+            return false;
+        }
         self.relayout(cx);
+        true
     }
 
     fn rebuild(&mut self, cx: &App) {
@@ -679,7 +730,7 @@ impl<S: TableSource> TableDelegate<S> {
 
         self.columns = resolve(
             self.source.columns(),
-            self.width,
+            self.width.get(),
             cx.theme().metrics,
             &self.layout,
             &self.heads,
@@ -804,7 +855,7 @@ impl<S: TableSource> TableDelegate<S> {
     pub fn set_query(&mut self, query: &str, cx: &App) {
         let searching = !self.query.is_empty();
         self.query = query.trim().to_lowercase();
-        self.reorder(cx);
+        self.search(cx);
         match self.query.is_empty() {
             true => self.pending_reveal |= searching,
             false => self.pending_reveal = false,
@@ -815,24 +866,65 @@ impl<S: TableSource> TableDelegate<S> {
         &self.query
     }
 
+    /// The source rows in display order with the filters applied but not the search. A search
+    /// only finds rows, so whatever acts on the whole list, as a play does, reads these.
+    pub fn kept(&self) -> &[usize] {
+        &self.kept
+    }
+
     /// Changes whenever rows are rebuilt, filtered or sorted, including updates to their data.
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
+    /// Where displayed row `display` falls among the numbered rows shown.
+    fn place(&self, display: usize) -> usize {
+        display
+            - self
+                .unnumbered
+                .partition_point(|&skipped| skipped < display)
+    }
+
+    /// Lays the rows out again after a change to the source, its filters, the sort or the
+    /// limit.
     fn reorder(&mut self, cx: &App) {
-        let every = self.query.is_empty() && !self.source.filtered(cx);
-        let mut order: Vec<usize> = (0..self.source.rows(cx))
-            .filter(|row| every || self.source.matches(*row, &self.query, cx))
+        let every = !self.source.filtered(cx);
+        let mut kept: Vec<usize> = (0..self.source.rows(cx))
+            .filter(|row| {
+                self.source.listed(*row, cx) && (every || self.source.matches(*row, "", cx))
+            })
             .collect();
 
         if let Some((field, direction)) = self.sort {
-            self.source.sort(field, direction, &mut order, cx);
+            self.source.sort(field, direction, &mut kept, cx);
         }
+        kept.sort_by_key(|row| !self.source.leads(*row, cx));
         if let Some(limit) = self.limit {
-            order.truncate(limit);
+            kept.truncate(limit);
         }
+        self.kept = kept;
+        self.search(cx);
+    }
 
+    /// Lays the rows out again after a change to the search alone. The rows shown are the kept
+    /// rows that match it, so every one of them is in the queue a play starts.
+    fn search(&mut self, cx: &App) {
+        let order: Vec<usize> = match self.query.is_empty() {
+            true => self.kept.clone(),
+            false => self
+                .kept
+                .iter()
+                .copied()
+                .filter(|&row| self.source.matches(row, &self.query, cx))
+                .collect(),
+        };
+
+        self.unnumbered = order
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !self.source.numbered(**row, cx))
+            .map(|(display, _)| display)
+            .collect();
         self.order = order;
         self.headings = match self.sort {
             Some(_) => Vec::new(),
@@ -1831,8 +1923,8 @@ impl<S: TableSource> TableState<S> {
                 // The menu material is nearly opaque, so a see-through window takes the
                 // player bar's surface instead and the head stays as clear as the page.
                 |this| match theme.transparent {
-                    true => bar_surface(this, cx),
-                    false => popover_surface(this, cx),
+                    true => this.bar_surface(cx),
+                    false => this.popover_surface(cx),
                 },
                 |this| this.bg(theme.table_head),
             )
@@ -2166,6 +2258,7 @@ impl<S: TableSource> TableState<S> {
                     tipped: tip.is_some(),
                     stacked,
                     sectioned,
+                    place: self.delegate.place(display),
                 };
                 self.delegate.source.cell(cell, cx)
             })
@@ -2384,6 +2477,7 @@ impl<S: TableSource> TableState<S> {
                     tipped: false,
                     stacked: false,
                     sectioned: false,
+                    place: self.delegate.place(display),
                 };
                 cells.push(self.delegate.source.cell(cell, cx));
             }
@@ -2670,7 +2764,7 @@ impl<S: TableSource> Render for TableState<S> {
             .child(
                 div()
                     .block_mouse_except_scroll()
-                    .when_some(self.bar.clone(), |this, bar| middle_scroll(this, &bar))
+                    .when_some(self.bar.clone(), |this, bar| this.middle_scroll(&bar))
                     .absolute()
                     .top(pinned)
                     .left_0()
@@ -2766,6 +2860,8 @@ pub trait Listing {
     fn filtering(&self, cx: &App) -> bool;
     fn narrowed(&self, cx: &App) -> bool;
     fn toggles(&self, cx: &App) -> Vec<Toggle>;
+    /// Fits the columns to `width`. A change under half a pixel does nothing, so a page may
+    /// call it every frame.
     fn set_width(&self, width: Pixels, cx: &mut App);
     fn set_query(&self, query: &str, cx: &mut App);
     fn set_viewport(&self, viewport: Viewport, cx: &mut App);
@@ -2860,8 +2956,9 @@ impl<S: TableSource> Listing for Entity<TableState<S>> {
 
     fn set_width(&self, width: Pixels, cx: &mut App) {
         self.update(cx, |table, cx| {
-            table.delegate_mut().set_width(width, cx);
-            table.refresh(cx);
+            if table.delegate_mut().set_width(width, cx) {
+                table.refresh(cx);
+            }
         });
     }
 
@@ -3037,6 +3134,18 @@ mod tests {
             assert!(table.pending_reveal);
             table.set_query("ev", cx);
             assert!(!table.pending_reveal);
+        });
+    }
+
+    #[gpui::test]
+    async fn a_search_narrows_the_shown_rows_but_not_the_kept_ones(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Theme::dark());
+            let mut table = TableDelegate::new(Rows, px(800.), cx);
+            table.set_query("odd", cx);
+            assert_eq!(table.row_count(), 500);
+            assert_eq!(table.kept().len(), 1000);
+            assert_eq!(table.kept()[..3], [0, 1, 2]);
         });
     }
 
