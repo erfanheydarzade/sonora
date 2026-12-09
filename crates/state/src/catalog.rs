@@ -1,21 +1,31 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
+use futures::StreamExt as _;
 use moka::{future::Cache, sync::Cache as SyncCache};
 use music::{
-    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, GenreDetail,
-    ItemId, MusicApi, PlaylistDetail, PlaylistPreview, Track,
+    Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Credit,
+    GenreDetail, ItemId, MusicApi, Playlist, PlaylistDetail, PlaylistPreview, Track,
 };
 use tokio::sync::mpsc;
+
+use crate::playlist_pages::{self, PlaylistPages, Stamp};
 
 const ARTISTS: usize = 32;
 const ARTIST_PROFILES: usize = 64;
 const ALBUMS: usize = 48;
 const ALBUM_CATALOGUES: usize = 48;
 const SONGS: usize = 64;
+/// The most portraits a song page asks for beyond the lead artist's.
+const PORTRAITS: usize = 16;
+/// How long a song page waits for the provider's full credits before it shows the track's own.
+const CREDITS_DEADLINE: Duration = Duration::from_secs(10);
+/// How many playlists [`CatalogSource::warm_playlists`] reads at once. The library's own reads of
+/// playlist contents run beside it, and Apple's library answers worse the more it is asked at once.
+const WARM_AT_ONCE: usize = 2;
 
 #[async_trait]
 trait CatalogBackend: Send + Sync {
@@ -37,6 +47,9 @@ trait CatalogBackend: Send + Sync {
     async fn artist_profile(&self, id: &str) -> Result<ArtistProfile>;
     async fn artist_images(&self, ids: Vec<String>) -> Result<HashMap<String, String>>;
     async fn track(&self, id: &str) -> Result<Track>;
+    async fn credits(&self, _id: &str) -> Result<Vec<Credit>> {
+        Ok(Vec::new())
+    }
     async fn album(&self, id: &str) -> Result<AlbumDetail>;
     async fn song_album(&self, _id: &str) -> Result<Option<Album>> {
         Ok(None)
@@ -99,6 +112,9 @@ impl CatalogBackend for ApiBackend {
     }
     async fn track(&self, id: &str) -> Result<Track> {
         self.0.track(id).await
+    }
+    async fn credits(&self, id: &str) -> Result<Vec<Credit>> {
+        self.0.credits(id).await
     }
     async fn album(&self, id: &str) -> Result<AlbumDetail> {
         let mut album = self.0.album(id).await?;
@@ -189,6 +205,8 @@ impl<T: Send + Sync + 'static> CatalogCache<T> {
 
 pub(crate) struct SongPage {
     pub(crate) track: Track,
+    /// Everyone the provider credits on the track, as [`MusicApi::credits`] answered.
+    pub(crate) credits: Vec<Credit>,
     pub(crate) album: Option<Arc<AlbumDetail>>,
     pub(crate) artist: Option<Arc<ArtistProfile>>,
     pub(crate) portraits: HashMap<String, String>,
@@ -203,6 +221,8 @@ pub(crate) struct CatalogSource {
     albums: CatalogCache<AlbumDetail>,
     album_catalogues: CatalogCache<AlbumCatalogue>,
     songs: CatalogCache<SongPage>,
+    /// Where every whole playlist read is kept, for a provider whose playlists are worth it.
+    pages: Option<PlaylistPages>,
 }
 
 impl CatalogSource {
@@ -219,7 +239,15 @@ impl CatalogSource {
             albums: CatalogCache::new(ALBUMS),
             album_catalogues: CatalogCache::new(ALBUM_CATALOGUES),
             songs: CatalogCache::new(SONGS),
+            pages: None,
         }
+    }
+
+    /// Keeps every whole playlist this catalog reads under the provider's `slug`, so its page
+    /// opens with its rows at once the next time.
+    pub(crate) fn keeping_playlists(mut self, slug: &'static str) -> Self {
+        self.pages = Some(PlaylistPages::new(storage::Cache::standard(), slug));
+        self
     }
 
     #[cfg(test)]
@@ -352,6 +380,94 @@ impl CatalogSource {
         self.backend.playlist_continuation(continuation).await
     }
 
+    /// The page `id` was kept as after its last whole read, or `None` when none is kept.
+    pub(crate) async fn kept_playlist(&self, id: &ItemId) -> Option<PlaylistDetail> {
+        let (pages, id) = (self.pages.clone()?, id.clone());
+        tokio::task::spawn_blocking(move || pages.read(&id))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Keeps rows a page made whole itself, by listing the playlist to the end or editing it.
+    pub(crate) async fn keep_playlist(&self, playlist: Playlist, tracks: Vec<Track>) {
+        let stamp = Stamp::of(&playlist);
+        self.keep(stamp, playlist, tracks, playlist_pages::now())
+            .await;
+    }
+
+    /// Every row of a playlist, its continuations followed to the end, kept for the next time
+    /// it opens.
+    pub(crate) async fn whole_playlist(&self, id: &ItemId) -> Result<PlaylistDetail> {
+        self.read_whole(id, None).await
+    }
+
+    /// Reads each of `rows` whose kept page no longer matches it, [`WARM_AT_ONCE`] at a time, so
+    /// any of them opens with its rows at once. A playlist that fails is left for its page.
+    pub(crate) async fn warm_playlists(&self, rows: Vec<Playlist>) {
+        let Some(pages) = self.pages.clone() else {
+            return;
+        };
+        let ids: Vec<ItemId> = rows.iter().map(|row| row.id.clone()).collect();
+        let count = ids.len();
+        let kept = tokio::task::spawn_blocking(move || pages.stamps(&ids))
+            .await
+            .unwrap_or_else(|_| vec![None; count]);
+        let due = rows
+            .into_iter()
+            .zip(kept)
+            .filter(|(row, kept)| *kept != Some(Stamp::of(row)));
+        futures::stream::iter(due)
+            .for_each_concurrent(WARM_AT_ONCE, |(row, _)| async move {
+                if let Err(error) = self.read_whole(&row.id, Some(Stamp::of(&row))).await {
+                    log::debug!("catalog: cannot read {} ahead of time: {error:#}", row.id);
+                }
+            })
+            .await;
+    }
+
+    /// Reads a whole playlist and keeps it under `stamp`, or under its own when the read was
+    /// not asked for by a library row. No rows of a playlist that says it has some is an error,
+    /// since Apple sometimes answers a full playlist as an empty one.
+    async fn read_whole(&self, id: &ItemId, stamp: Option<Stamp>) -> Result<PlaylistDetail> {
+        let started = playlist_pages::now();
+        let mut detail = self.backend.playlist(id.as_str()).await?;
+        let mut next = detail.continuation.take();
+        while let Some(link) = next {
+            let (tracks, after) = self.backend.playlist_continuation(&link).await?;
+            detail.tracks.extend(tracks);
+            next = after;
+        }
+        anyhow::ensure!(
+            !detail.tracks.is_empty() || detail.playlist.track_count == 0,
+            "the provider listed no rows of a playlist that has some"
+        );
+        music::share_text(&mut detail.tracks);
+        let stamp = stamp.unwrap_or_else(|| Stamp::of(&detail.playlist));
+        self.keep(
+            stamp,
+            detail.playlist.clone(),
+            detail.tracks.clone(),
+            started,
+        )
+        .await;
+        Ok(detail)
+    }
+
+    /// Keeps a page in the store. A page with no rows of a playlist that says it has some is
+    /// left out, since Apple sometimes answers a full playlist as an empty one.
+    async fn keep(&self, stamp: Stamp, playlist: Playlist, tracks: Vec<Track>, at: i64) {
+        let Some(pages) = self.pages.clone() else {
+            return;
+        };
+        if tracks.is_empty() && playlist.track_count > 0 {
+            return;
+        }
+        tokio::task::spawn_blocking(move || pages.keep(stamp, &playlist, &tracks, at))
+            .await
+            .ok();
+    }
+
     pub(crate) async fn genre_with_preview(
         &self,
         id: &str,
@@ -387,30 +503,39 @@ impl CatalogSource {
     pub(crate) async fn song(&self, id: &str) -> Result<Arc<SongPage>> {
         self.songs
             .load(id, async {
-                let mut track = self.backend.track(id).await?;
+                // The credits are extra, so a provider that never answers for them only costs
+                // the page its credits, and the page then credits the track's artists alone.
+                let credits = async {
+                    tokio::time::timeout(CREDITS_DEADLINE, self.backend.credits(id))
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow!("timed out")))
+                        .unwrap_or_else(|error| {
+                            log::warn!("catalog: cannot load the credits of {id}: {error:#}");
+                            Vec::new()
+                        })
+                };
+                let (mut track, credits) =
+                    tokio::try_join!(self.backend.track(id), async { Ok(credits.await) })?;
                 let album_id = track.album_id.clone();
                 let artist_id = track
                     .artist_refs
                     .first()
                     .and_then(|artist| artist.id.clone());
-                let mut credit_ids = track
-                    .meta
-                    .credits
+                // The track's artists first, then the performers, so a sheet of dozens of
+                // engineers never asks the provider for dozens of portraits.
+                let mut seen = HashSet::new();
+                let mut credited = credits.iter().collect::<Vec<_>>();
+                credited.sort_by_key(|credit| credit.section());
+                let credit_ids = track
+                    .artist_refs
                     .iter()
-                    .filter_map(|credit| credit.id.clone())
-                    .chain(
-                        track
-                            .artist_refs
-                            .iter()
-                            .filter_map(|artist| artist.id.clone()),
-                    )
-                    .collect::<HashSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                if let Some(artist_id) = &artist_id {
-                    credit_ids.retain(|id| id != artist_id);
-                }
-                let credit_ids: Vec<String> = credit_ids.iter().map(ItemId::to_string).collect();
+                    .filter_map(|artist| artist.id.clone())
+                    .chain(credited.into_iter().filter_map(|credit| credit.id.clone()))
+                    .filter(|id| artist_id.as_ref() != Some(id))
+                    .filter(|id| seen.insert(id.clone()))
+                    .take(PORTRAITS)
+                    .map(|id| ItemId::to_string(&id))
+                    .collect::<Vec<String>>();
                 let primary_artist = artist_id.clone();
                 let album = async {
                     match album_id {
@@ -476,6 +601,7 @@ impl CatalogSource {
                 }
                 Ok(SongPage {
                     track,
+                    credits,
                     album,
                     artist,
                     portraits,
@@ -660,6 +786,7 @@ mod tests {
             self.count("genre", id);
             Ok(GenreDetail {
                 name: format!("{}:{id}", self.label),
+                featured: Vec::new(),
                 sections: Vec::new(),
             })
         }

@@ -5,21 +5,23 @@ use gpui::{
     SharedString, WeakEntity, Window, div, px,
 };
 use i18n::t;
-use music::{Credit, Lyrics, Track};
+use music::{Credit, CreditSection, ItemId, Lyrics, Track};
 use router::{Destination, Link as _};
 use state::{LyricsState, Outcome, Playback, Shelf, SongDetail, SongPageChanged, Sonora, Toasts};
 use ui::{
-    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Popup, Scrollbar,
-    Scroller, Skeleton, Tails as _, Text, clock,
+    ActiveTheme as _, Avatar, Button, Fact, Glowing as _, InfoCard, Initials, Label, Popup,
+    Scrollbar, Skeleton, Tails as _, Text, clock,
 };
 
 use crate::shared::about::{AboutArtist, about_modal};
-use crate::shared::cells;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::cover_viewer::CoverViewer;
+use crate::shared::format;
 use crate::shared::hero::{
     HeroMetaStrip, HeroPlayButton, PageHero, copyright_notice, release_date_label,
 };
 use crate::shared::menus::ItemMenu;
+use crate::shared::page::Page;
 use crate::shared::pins::Pinned as _;
 use crate::shared::shelved::Shelved;
 use crate::shared::trouble;
@@ -143,7 +145,7 @@ impl SongView {
         let cover = self.cover(track, cx);
         let release = self.release_label(track, cx);
 
-        let mut meta = HeroMetaStrip::new().item(cells::artist_links(
+        let mut meta = HeroMetaStrip::new().item(ui::InlineLinks::artists(
             "song-artists",
             &track.artist_refs,
             track.artists.clone(),
@@ -289,7 +291,7 @@ impl SongView {
             .detail
             .read(cx)
             .playcount()
-            .map(cells::count)
+            .map(format::count)
             .unwrap_or_else(|| t!("common-not-available"));
         let facts = [
             (
@@ -342,100 +344,136 @@ impl SongView {
 
     fn credits(&self, track: &Track, cx: &Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        let rows: Vec<_> = if track.meta.credits.is_empty() {
-            track
+        let mut rows = credit_rows(self.detail.read(cx).credits());
+        // A provider that names its people without ids, as Apple Music and YouTube do, still
+        // links the track's own artists to their pages.
+        for row in rows.iter_mut().filter(|row| row.id.is_none()) {
+            row.id = track
                 .artist_refs
                 .iter()
-                .map(|artist| Credit {
-                    name: artist.name.clone(),
-                    role: t!("song-performed-by").to_string(),
-                    id: artist.id.clone(),
-                })
-                .collect()
-        } else {
-            track.meta.credits.clone()
+                .find(|artist| artist.name.eq_ignore_ascii_case(&row.name))
+                .and_then(|artist| artist.id.clone());
+        }
+        // The track's own artists lead the performers, also when the provider lists only
+        // writers, sources or session players.
+        let role = match rows.is_empty() {
+            true => t!("song-performed-by"),
+            false => role_label("Main artist").into(),
         };
+        let missing: Vec<CreditRow> = track
+            .artist_refs
+            .iter()
+            .filter(|artist| {
+                !rows.iter().any(|row| {
+                    row.section == CreditSection::Performance
+                        && match (&row.id, &artist.id) {
+                            (Some(row), Some(artist)) => row == artist,
+                            _ => row.name.eq_ignore_ascii_case(&artist.name),
+                        }
+                })
+            })
+            .map(|artist| CreditRow {
+                section: CreditSection::Performance,
+                name: artist.name.clone(),
+                roles: role.clone(),
+                id: artist.id.clone(),
+            })
+            .collect();
+        rows.splice(0..0, missing);
+        // A provider that only names performers keeps the plain list it always had.
+        let sectioned = rows
+            .iter()
+            .any(|row| row.section != CreditSection::Performance);
         let portraits = self.detail.read(cx).portraits().clone();
+        let mut children = Vec::with_capacity(rows.len() + 4);
+        let mut previous = None;
+        for (index, credit) in rows.into_iter().enumerate() {
+            if sectioned && previous != Some(credit.section) {
+                let label = i18n::lookup(section_key(credit.section), None);
+                children.push(
+                    Label::new(label)
+                        .eyebrow()
+                        .heading(("song-credit-section", credit.section as usize), 3)
+                        .when(previous.is_some(), |this| this.pt_2())
+                        .into_any_element(),
+                );
+            }
+            previous = Some(credit.section);
+            let portrait = credit
+                .id
+                .as_ref()
+                .and_then(|id| portraits.get(id.as_str()))
+                .cloned();
+            let avatar = match portrait {
+                Some(portrait) => Avatar::new(Some(portrait))
+                    .size(theme.metrics.thumb)
+                    .into_any_element(),
+                None => Initials::new(credit.name.clone(), theme.metrics.thumb).into_any_element(),
+            };
+            let name = SharedString::from(credit.name);
+            let role = credit.roles;
+            // A linked row speaks as one link, so its lines stay anonymous, while an
+            // unlinked row has no node of its own and exposes each line instead.
+            let linked = credit.id.is_some();
+            let line = |id: (&'static str, usize), text: SharedString| match linked {
+                true => div().id(id).child(ui::ClippedText::new("text", text)),
+                false => div()
+                    .id(id)
+                    .role(Role::Label)
+                    .aria_value(text.clone())
+                    .child(ui::ClippedText::new("text", text)),
+            };
+            let row = div()
+                .flex()
+                .items_center()
+                .min_w_0()
+                .gap_3()
+                .px(theme.metrics.pad)
+                .py(theme.metrics.pad / 2.)
+                .rounded(theme.radius)
+                .child(avatar)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            line(("song-credit-name", index), name.clone())
+                                .min_w_0()
+                                .truncate()
+                                .tails()
+                                .font_weight(FontWeight::MEDIUM),
+                        )
+                        .when(!role.is_empty(), |this| {
+                            this.child(
+                                line(("song-credit-role", index), role.clone())
+                                    .min_w_0()
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground),
+                            )
+                        }),
+                );
+
+            children.push(match credit.id {
+                Some(id) => row
+                    .id(("song-credit", index))
+                    // The link role comes from `Link`. The name is the credit's
+                    // and its role follows as the description.
+                    .aria_label(name)
+                    .aria_description(role)
+                    .cursor_pointer()
+                    .rounded(theme.radius)
+                    .link(Destination::Artist(id.text().into()))
+                    .glowed(theme.secondary_hover)
+                    .into_any_element(),
+                None => row.into_any_element(),
+            });
+        }
         InfoCard::new(t!("song-credits"))
             .spoken("song-credits-card")
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .children(rows.into_iter().enumerate().map(|(index, credit)| {
-                        let portrait = credit
-                            .id
-                            .as_ref()
-                            .and_then(|id| portraits.get(id.as_str()))
-                            .cloned();
-                        let avatar = match portrait {
-                            Some(portrait) => Avatar::new(Some(portrait))
-                                .size(theme.metrics.thumb)
-                                .into_any_element(),
-                            None => Initials::new(credit.name.clone(), theme.metrics.thumb)
-                                .into_any_element(),
-                        };
-                        let name = SharedString::from(credit.name.clone());
-                        let role = SharedString::from(credit.role.clone());
-                        // A linked row speaks as one link, so its lines stay anonymous, while an
-                        // unlinked row has no node of its own and exposes each line instead.
-                        let linked = credit.id.is_some();
-                        let line = |id: (&'static str, usize), text: SharedString| match linked {
-                            true => div().id(id).child(ui::ClippedText::new("text", text)),
-                            false => div()
-                                .id(id)
-                                .role(Role::Label)
-                                .aria_value(text.clone())
-                                .child(ui::ClippedText::new("text", text)),
-                        };
-                        let row = div()
-                            .flex()
-                            .items_center()
-                            .min_w_0()
-                            .gap_3()
-                            .px(theme.metrics.pad)
-                            .py(theme.metrics.pad / 2.)
-                            .rounded(theme.radius)
-                            .child(avatar)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap_0p5()
-                                    .child(
-                                        line(("song-credit-name", index), name.clone())
-                                            .min_w_0()
-                                            .truncate()
-                                            .tails()
-                                            .font_weight(FontWeight::MEDIUM),
-                                    )
-                                    .child(
-                                        line(("song-credit-role", index), role.clone())
-                                            .min_w_0()
-                                            .text_size(theme.text(Text::Small))
-                                            .text_color(theme.muted_foreground),
-                                    ),
-                            );
-
-                        match credit.id {
-                            Some(id) => row
-                                .id(("song-credit", index))
-                                // The link role comes from `Link`. The name is the credit's
-                                // and its role follows as the description.
-                                .aria_label(name)
-                                .aria_description(role)
-                                .cursor_pointer()
-                                .rounded(theme.radius)
-                                .link(Destination::Artist(id.text().into()))
-                                .glowed(theme.secondary_hover)
-                                .into_any_element(),
-                            None => row.into_any_element(),
-                        }
-                    })),
-            )
+            .child(div().flex().flex_col().gap_3().children(children))
             .into_any_element()
     }
 
@@ -657,6 +695,7 @@ impl Render for SongView {
             viewer.close_if_stale(owner.as_ref(), cover.as_deref(), window, cx)
         });
         if let Some(failure) = self.failure(cx) {
+            CoverViewer::unseen(&self.cover_viewer, cx);
             return div()
                 .id("song-failure")
                 .role(Role::Alert)
@@ -676,13 +715,9 @@ impl Render for SongView {
             .relative()
             .size_full()
             .child(
-                Scroller::new("song-page", &self.scrollbar)
+                Page::new("song-page", &self.scrollbar)
                     .hold()
-                    .bottom_inset(crate::chrome::Chrome::track_bottom(cx))
-                    .top_inset(crate::chrome::Chrome::sheet_corners(cx).top_right)
-                    .map(|page| {
-                        crate::chrome::Chrome::sides(theme.metrics.inset, window, cx).pad(page)
-                    })
+                    .side(theme.metrics.inset)
                     .py(theme.metrics.inset)
                     .when(loading && track.is_none(), |this| {
                         this.child(self.loading(cx))
@@ -693,14 +728,11 @@ impl Render for SongView {
                                 div()
                                     .flex()
                                     .flex_wrap()
-                                    .items_stretch()
+                                    // Credits run as long as the provider lists people, so each
+                                    // column keeps its own height rather than stretching the
+                                    // facts to match.
+                                    .items_start()
                                     .gap_5()
-                                    .child(
-                                        div()
-                                            .min_w(PANEL)
-                                            .flex_1()
-                                            .child(self.overview(&track, cx)),
-                                    )
                                     .child(
                                         div()
                                             .min_w(PANEL)
@@ -708,8 +740,11 @@ impl Render for SongView {
                                             .flex()
                                             .flex_col()
                                             .gap_5()
-                                            .child(self.credits(&track, cx))
+                                            .child(self.overview(&track, cx))
                                             .child(Self::discovery(&track)),
+                                    )
+                                    .child(
+                                        div().min_w(PANEL).flex_1().child(self.credits(&track, cx)),
                                     ),
                             )
                             .when_some(self.artist_profile(cx), |this, profile| {
@@ -725,7 +760,8 @@ impl Render for SongView {
                                 }),
                                 |this, copyright| {
                                     this.child(
-                                        ui::spoken("song-copyright", copyright_notice(&copyright))
+                                        Label::new(copyright_notice(&copyright))
+                                            .spoken("song-copyright")
                                             .pt_5()
                                             .min_w_0()
                                             .text_size(theme.text(Text::Tiny))
@@ -761,4 +797,114 @@ fn copy_lyrics(lyrics: Lyrics, cx: &mut App) {
     }
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     Toasts::show(Outcome::Done, "toast-lyrics-copied", cx);
+}
+
+/// One person in the credits card, with every role they hold in one section.
+struct CreditRow {
+    section: CreditSection,
+    name: String,
+    /// The translated roles, joined for display.
+    roles: SharedString,
+    id: Option<ItemId>,
+}
+
+/// Joins the credits a provider lists once per role into one row per person and section,
+/// sections in display order and people in the order the provider first names them.
+fn credit_rows(credits: &[Credit]) -> Vec<CreditRow> {
+    let mut people: Vec<(CreditSection, &str, Option<&ItemId>, Vec<&str>)> = Vec::new();
+    for credit in credits {
+        let section = credit.section();
+        let role = credit.role.as_str();
+        match people
+            .iter_mut()
+            // Two people of one name stay apart when the provider tells them apart by id.
+            .find(|(at, name, id, _)| {
+                *at == section
+                    && name.eq_ignore_ascii_case(&credit.name)
+                    && match (*id, credit.id.as_ref()) {
+                        (Some(known), Some(new)) => known == new,
+                        _ => true,
+                    }
+            }) {
+            Some((_, _, id, roles)) => {
+                *id = id.or(credit.id.as_ref());
+                if !role.is_empty() && !roles.contains(&role) {
+                    roles.push(role);
+                }
+            }
+            None => people.push((
+                section,
+                &credit.name,
+                credit.id.as_ref(),
+                (!role.is_empty()).then_some(role).into_iter().collect(),
+            )),
+        }
+    }
+    people.sort_by_key(|(section, ..)| *section);
+    people
+        .into_iter()
+        .map(|(section, name, id, roles)| CreditRow {
+            section,
+            name: name.to_owned(),
+            // Two spellings of one role, such as `Mixer` and `Mixing engineer`, show once.
+            roles: roles
+                .into_iter()
+                .map(role_label)
+                .fold(Vec::new(), |mut shown, label| {
+                    if !shown.contains(&label) {
+                        shown.push(label);
+                    }
+                    shown
+                })
+                .join(", ")
+                .into(),
+            id: id.cloned(),
+        })
+        .collect()
+}
+
+/// The heading of a credits section.
+fn section_key(section: CreditSection) -> &'static str {
+    match section {
+        CreditSection::Performance => "song-credits-performance",
+        CreditSection::Writing => "song-credits-writing",
+        CreditSection::Production => "song-credits-production",
+        CreditSection::Source => "song-credits-sources",
+    }
+}
+
+/// A role in the user's language when Sonora knows it, and as the provider wrote it otherwise,
+/// which for Apple Music is already the storefront's language.
+fn role_label(role: &str) -> String {
+    let key = match role.to_ascii_lowercase().as_str() {
+        "main artist" | "primary artist" => "song-role-main-artist",
+        "featured artist" => "song-role-featured-artist",
+        "performer" => "song-role-performer",
+        "remixer" => "song-role-remixer",
+        "actor" => "song-role-actor",
+        "conductor" => "song-role-conductor",
+        "orchestra" => "song-role-orchestra",
+        "composer" => "song-role-composer",
+        "lyricist" => "song-role-lyricist",
+        "writer" | "songwriter" => "song-role-writer",
+        "arranger" => "song-role-arranger",
+        "producer" => "song-role-producer",
+        "co-producer" | "co producer" => "song-role-co-producer",
+        "mixer" | "mixing engineer" => "song-role-mixing-engineer",
+        "mastering engineer" => "song-role-mastering-engineer",
+        "recording engineer" => "song-role-recording-engineer",
+        "engineer" => "song-role-engineer",
+        "publisher" | "music publisher" => "song-role-publisher",
+        "assistant engineer" => "song-role-assistant-engineer",
+        "executive producer" => "song-role-executive-producer",
+        "vocalist" | "vocals" | "lead vocalist" => "song-role-vocalist",
+        "background vocalist" | "background vocals" => "song-role-background-vocalist",
+        "programmer" | "programming" => "song-role-programmer",
+        "soloist" => "song-role-soloist",
+        "choir" | "chorus" => "song-role-choir",
+        "chorus master" => "song-role-chorus-master",
+        "concert master" | "concertmaster" => "song-role-concertmaster",
+        _ => return role.to_owned(),
+    };
+    i18n::lookup(key, None).to_string()
 }

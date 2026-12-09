@@ -3,6 +3,7 @@
 //! as kept tracks, covers and links. Each provider is a crate of its own on top of this
 //! one, so `state` and `views` depend on the contract and never on a provider.
 
+pub mod ai_lists;
 pub mod calendar;
 pub mod connect;
 pub mod cover;
@@ -40,12 +41,12 @@ pub use features::{Feature, Features};
 pub use models::SearchPart;
 pub use models::{
     Album, AlbumCatalogue, AlbumDetail, Arrival, Artist, ArtistCatalogue, ArtistProfile, ArtistRef,
-    Contributor, CoverSize, Credit, Found, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed,
-    ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine, LyricsQuery, LyricsWord, Meta,
-    PinOutcome, PinTarget, PinTargetKind, Playlist, PlaylistDetail, RadioStation, ReleaseType,
-    RomanizedText, SavedArtist, ScanDepth, ScanReport, SkipSegment, StationDraft, Track, TrackKey,
-    TrackMeta, TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem,
-    share_text,
+    Contributor, CoverSize, Credit, CreditSection, Featured, Filed, Found, Genre, GenreDetail,
+    GenreItem, GenreSection, HomeFeed, ImportedPlaylist, Lyrics, LyricsHit, LyricsLane, LyricsLine,
+    LyricsQuery, LyricsWord, Meta, OutlineEntry, PinOutcome, PinTarget, PinTargetKind, Playlist,
+    PlaylistDetail, PlaylistFolder, RadioStation, ReleaseType, RomanizedText, SavedArtist,
+    ScanDepth, ScanReport, SectionLink, SkipSegment, StationDraft, Track, TrackKey, TrackMeta,
+    TrackTags, UpcomingRelease, UserDetail, UserProfile, Voice, WritingSystem, share_text,
 };
 pub use redact::redact;
 pub use smart::{
@@ -263,6 +264,12 @@ pub trait MusicApi: Send + Sync {
 
     async fn track(&self, track_id: &str) -> Result<Track>;
 
+    /// Everyone the provider credits on a track: performers, writers, producers and engineers,
+    /// then the labels it names as sources. Only the song page asks. A provider that knows
+    /// nobody beyond the track's artists answers an empty list, and the page credits the artists
+    /// by itself.
+    async fn credits(&self, track_id: &str) -> Result<Vec<Credit>>;
+
     /// Resolves a group of track IDs, omitting unavailable rows.
     async fn tracks_by_id(&self, ids: &[String]) -> Result<HashMap<String, Track>> {
         use futures::StreamExt as _;
@@ -337,6 +344,21 @@ pub trait MusicApi: Send + Sync {
         Ok(())
     }
     async fn remove_track_from_playlist(&self, playlist_id: &str, track_id: &str) -> Result<()>;
+
+    /// Removes tracks from a playlist, every copy of a named track going with it. A provider
+    /// that takes many at once does it in one write. The default removes them one by one and
+    /// stops at the first that fails, leaving the ones before it out.
+    async fn remove_tracks_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_ids: &[String],
+    ) -> Result<()> {
+        for track_id in track_ids {
+            self.remove_track_from_playlist(playlist_id, track_id)
+                .await?;
+        }
+        Ok(())
+    }
 
     async fn saved_albums(&self) -> Result<Vec<Album>>;
 
@@ -901,6 +923,12 @@ pub trait Player: Send + Sync {
         false
     }
 
+    /// Whether the player sounds through a program of its own that takes the chosen output
+    /// device only as it starts. The caller rebuilds such a player when that device comes or goes.
+    fn takes_device_at_start(&self) -> bool {
+        false
+    }
+
     fn spectrum(&self) -> Option<Spectrum> {
         None
     }
@@ -1317,6 +1345,16 @@ pub trait MusicProvider: Send + Sync {
     /// Reads an arbitrary file on disk as a track, for a provider whose tracks are files. Used
     /// by file-association opens, which may point outside any scanned folder.
     fn track_from_path(&self, _path: &Path) -> Option<Track> {
+        None
+    }
+
+    /// Music files directly inside the folder, in path order, or `None` when it's not a folder.
+    fn files_from_folder(&self, _path: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
+
+    /// Files named by the given playlist, in order, or `None` when it's not a playlist.
+    fn files_from_playlist(&self, _path: &Path) -> Option<Vec<PathBuf>> {
         None
     }
     fn sign_in_options(&self) -> Vec<SignIn>;

@@ -1239,6 +1239,19 @@ impl MusicApi for SubsonicClient {
         Ok(track)
     }
 
+    /// The song's contributors, which only an OpenSubsonic server such as Navidrome lists.
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let song = self
+            .client
+            .get_song(track_id)
+            .await
+            .map_err(bare)
+            .with_context(|| format!("cannot load the song {track_id}"))?;
+        Ok(wire::credits(
+            song.contributors.as_deref().unwrap_or_default(),
+        ))
+    }
+
     /// Sends the position and state through `reportPlayback`, with scrobbling left to `played`.
     /// A server without the extension only hears that the track is playing, through the
     /// now-playing form of `scrobble`, since it has nowhere to put a position. It skips
@@ -1660,18 +1673,21 @@ impl MusicApi for SubsonicClient {
             sections.push(GenreSection {
                 title: "home-recently-added".to_owned(),
                 items: added.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !releases.is_empty() {
             sections.push(GenreSection {
                 title: "home-newest-releases".to_owned(),
                 items: releases.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !frequent.is_empty() {
             sections.push(GenreSection {
                 title: "Most played albums".to_owned(),
                 items: frequent.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
 
@@ -1712,22 +1728,26 @@ impl MusicApi for SubsonicClient {
             sections.push(GenreSection {
                 title: "nav-albums".to_owned(),
                 items: albums.into_iter().map(GenreItem::Album).collect(),
+                more: None,
             });
         }
         if !songs.is_empty() {
             sections.push(GenreSection {
                 title: "nav-songs".to_owned(),
                 items: songs.into_iter().map(GenreItem::Track).collect(),
+                more: None,
             });
         }
         if !artists.is_empty() {
             sections.push(GenreSection {
                 title: "nav-artists".to_owned(),
                 items: artists.into_iter().map(GenreItem::Artist).collect(),
+                more: None,
             });
         }
         Ok(GenreDetail {
             name: genre_id.to_owned(),
+            featured: Vec::new(),
             sections,
         })
     }

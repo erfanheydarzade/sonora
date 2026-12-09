@@ -1,12 +1,12 @@
 use std::net::IpAddr;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClipboardItem, Context, div};
+use gpui::{AnyElement, App, ClipboardItem, Context, SharedString, div};
 use i18n::t;
 use state::{SongApiStatus, Sonora};
 use ui::{Button, Field, Form, Picker, Switch};
 
-use super::{Group, SettingsView, Slot};
+use super::{Group, Row, SettingsView, Slot};
 
 impl SettingsView {
     pub(super) fn song_api_group(&self) -> Group {
@@ -30,7 +30,7 @@ impl SettingsView {
             }
         };
 
-        let enable = self.row(
+        let enable = settings_row(
             t!("settings-song-api-enable"),
             Switch::new("song-api-enable", enabled)
                 .name(t!("settings-song-api-enable"))
@@ -41,7 +41,7 @@ impl SettingsView {
         );
 
         let auto_start = self.settings.read(cx).song_api_auto_start();
-        let startup = self.row(
+        let startup = settings_row(
             t!("settings-song-api-auto-start"),
             Switch::new("song-api-auto-start", auto_start)
                 .name(t!("settings-song-api-auto-start"))
@@ -54,7 +54,7 @@ impl SettingsView {
         );
 
         let share_artwork = self.settings.read(cx).song_api_share_artwork();
-        let artwork = self.row(
+        let artwork = settings_row(
             t!("settings-song-api-share-artwork"),
             Switch::new("song-api-share-artwork", share_artwork)
                 .name(t!("settings-song-api-share-artwork"))
@@ -101,9 +101,9 @@ impl SettingsView {
                 cx.write_to_clipboard(ClipboardItem::new_string(token));
             }));
 
-        let host_row = self.row(t!("settings-song-api-host"), host.into_any_element());
-        let port_row = self.row(t!("settings-song-api-port"), port.into_any_element());
-        let token_row = self.row(
+        let host_row = settings_row(t!("settings-song-api-host"), host.into_any_element());
+        let port_row = settings_row(t!("settings-song-api-port"), port.into_any_element());
+        let token_row = settings_row(
             t!("settings-song-api-token"),
             div()
                 .flex()
@@ -132,7 +132,7 @@ impl SettingsView {
             save.into_any_element()
         };
 
-        let status_row = self.row(
+        let status_row = settings_row(
             t!("settings-song-api-status"),
             div()
                 .flex()
@@ -362,4 +362,9 @@ fn encode_query_component(value: &str) -> String {
         }
     }
     encoded
+}
+
+
+fn settings_row(title: impl Into<SharedString>, control: impl IntoElement) -> AnyElement {
+    Row::new(title.into(), control).into_any_element()
 }

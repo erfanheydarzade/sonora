@@ -10,7 +10,7 @@ use futures::{StreamExt as _, stream};
 use music::connect::Connect;
 use music::cover::{self, CoverLimits};
 use music::escape;
-use music::features::{CollectionRadio, PlaylistCovers, PlaylistVisibility, Radio};
+use music::features::{CollectionRadio, PlaylistCovers, PlaylistOrder, PlaylistVisibility, Radio};
 use music::{
     Album, AlbumCatalogue, AlbumDetail, Artist, ArtistCatalogue, ArtistProfile, Codec, CoverSize,
     Encoding, Genre, GenreDetail, GenreItem, GenreSection, HomeFeed, ItemId, MediaKind, MusicApi,
@@ -36,7 +36,7 @@ const SEARCH_OTHERS: usize = 30;
 /// The fields every listing asks for beyond what Jellyfin sends anyway.
 const FIELDS: &str = "ChildCount,DateCreated,Genres";
 /// The fields of a single track, which add who wrote it and what its file holds.
-const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,People,MediaStreams";
+const TRACK_FIELDS: &str = "ChildCount,DateCreated,Genres,MediaStreams";
 /// The fields of an album page, which add the label.
 const ALBUM_FIELDS: &str = "ChildCount,DateCreated,Genres,Studios";
 /// The fields an artist page asks for, which add the biography.
@@ -930,6 +930,11 @@ impl MusicApi for JellyfinClient {
         Ok(self.covers.track(item))
     }
 
+    async fn credits(&self, track_id: &str) -> Result<Vec<music::Credit>> {
+        let item = self.item_with(track_id, "People", "song").await?;
+        Ok(wire::credits(&item))
+    }
+
     /// Tells the server what plays, through the session reports every Jellyfin client sends.
     /// The dashboard shows it as this device's now playing, and the server counts a song as
     /// played when it stops.
@@ -1352,6 +1357,7 @@ impl MusicApi for JellyfinClient {
             (!items.is_empty()).then(|| GenreSection {
                 title: title.to_owned(),
                 items,
+                more: None,
             })
         };
         let latest = latest
@@ -1437,9 +1443,17 @@ impl MusicApi for JellyfinClient {
         ]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
-        .map(|(title, items)| GenreSection { title, items })
+        .map(|(title, items)| GenreSection {
+            title,
+            items,
+            more: None,
+        })
         .collect();
-        Ok(GenreDetail { name, sections })
+        Ok(GenreDetail {
+            name,
+            featured: Vec::new(),
+            sections,
+        })
     }
 
     /// The genre's own picture when it has one, else the cover of its most played album.
@@ -1510,6 +1524,57 @@ impl CollectionRadio for JellyfinClient {
         from: Option<&str>,
     ) -> Result<(Vec<Track>, Option<String>)> {
         self.track_radio(id, from).await
+    }
+}
+
+#[async_trait]
+impl PlaylistOrder for JellyfinClient {
+    /// Moves one entry at a time with Jellyfin's move call, which takes the index the entry has
+    /// once it has moved. Entries that are not songs stay out of the page, so they keep their
+    /// neighbours.
+    async fn reorder_playlist(
+        &self,
+        playlist_id: &str,
+        seen: &[String],
+        wanted: &[String],
+    ) -> Result<()> {
+        let path = format!("/Playlists/{}/Items", escape::component(playlist_id));
+        let found: Items = self
+            .get(&path, &self.user().with("Fields", FIELDS))
+            .await
+            .context("cannot load the playlist")?;
+        let rows: Vec<usize> = (0..found.items.len())
+            .filter(|&index| found.items[index].is_audio())
+            .collect();
+        let listed: Vec<Option<&str>> = rows
+            .iter()
+            .map(|&index| Some(found.items[index].id.as_str()))
+            .collect();
+        music::order::confirm(&listed, seen)?;
+        let steps = music::order::moves(seen, wanted)?;
+        let placements = music::order::placements(found.items.len(), &rows, &steps)?;
+        let mut entries: Vec<&str> = found
+            .items
+            .iter()
+            .map(|item| {
+                item.playlist_item_id
+                    .as_deref()
+                    .context("the playlist names no entry to move")
+            })
+            .collect::<Result<_>>()?;
+        for placement in placements {
+            let to = placement.to();
+            let path = format!(
+                "/Playlists/{}/Items/{}/Move/{to}",
+                escape::component(playlist_id),
+                escape::component(entries[placement.from]),
+            );
+            self.send(Method::POST, &path, &Query::default(), None)
+                .await
+                .context("cannot move the track")?;
+            music::order::move_item(&mut entries, placement.from, to);
+        }
+        Ok(())
     }
 }
 

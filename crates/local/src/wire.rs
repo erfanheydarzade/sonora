@@ -49,6 +49,8 @@ const ARTIST_NAMES: &[&str] = &[
     "cover.webp",
 ];
 
+const BANNER_NAMES: &[&str] = &["banner.jpg", "banner.jpeg", "banner.png", "banner.webp"];
+
 /// The cache folder that pictures taken out of tags are copied into, named by their hash.
 const EMBEDDED_COVERS: &str = "local-covers";
 /// How long a picture taken out of tags is kept after a file last took it out, before a scan may
@@ -61,6 +63,20 @@ const MARKED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The credit of an album whose tracks name no album artist and share no artist either.
 const VARIOUS_ARTISTS: &str = "Various Artists";
+/// The tags that credit someone beyond the artists, with the role each credits them in.
+const CREDITED: &[(ItemKey, &str)] = &[
+    (ItemKey::Composer, "Composer"),
+    (ItemKey::Lyricist, "Lyricist"),
+    (ItemKey::Writer, "Writer"),
+    (ItemKey::Arranger, "Arranger"),
+    (ItemKey::Conductor, "Conductor"),
+    (ItemKey::Performer, "Performer"),
+    (ItemKey::Remixer, "Remixer"),
+    (ItemKey::Producer, "Producer"),
+    (ItemKey::Engineer, "Engineer"),
+    (ItemKey::MixEngineer, "Mixing engineer"),
+    (ItemKey::MixDj, "DJ mixer"),
+];
 
 const PLAYABLE_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "aac", "ogg", "oga", "wav", "aiff", "aif", "aifc", "opus", "webm",
@@ -233,16 +249,18 @@ fn infer_from_stem(stem: &str) -> (Option<String>, Option<String>) {
             if right.chars().all(|c| c.is_ascii_digit()) {
                 return (Some(left.to_owned()), None);
             }
-            let title = numbered(left).unwrap_or_else(|| left.to_owned());
+            let title = numbered(left).map_or_else(|| left.to_owned(), |(_, title)| title);
             return (Some(title), Some(right.to_owned()));
         }
     }
     numbered(stem)
-        .map(|title| (Some(title), None))
+        .map(|(_, title)| (Some(title), None))
         .unwrap_or((None, None))
 }
 
-fn numbered(stem: &str) -> Option<String> {
+/// Splits a leading track number of up to three digits off a file name, as in `11 - Title` or
+/// `03. Title`, and answers the number and the title after it.
+fn numbered(stem: &str) -> Option<(u32, String)> {
     let stem = stem.trim();
     for sep in [".", " - ", " \u{2013} ", " \u{2014} ", " \u{ff0d} "] {
         if let Some((digits, rest)) = stem.split_once(sep)
@@ -252,7 +270,7 @@ fn numbered(stem: &str) -> Option<String> {
         {
             let rest = rest.trim();
             if !rest.is_empty() {
-                return Some(rest.to_owned());
+                return Some((digits.parse().ok()?, rest.to_owned()));
             }
         }
     }
@@ -274,7 +292,9 @@ pub struct Tagged {
     pub album_artist: Option<String>,
     /// The individual album artists, empty when no album artist is tagged.
     pub album_artists: Vec<ArtistRef>,
-    pub year: Option<i32>,
+    /// The year the tags date the track by, 0 when they give none. Not an `Option`, so a row an
+    /// older build stored without a year is read again and picks up a full date it missed.
+    pub year: i32,
     /// The release type the tags name, `None` when they name neither a type nor a compilation.
     pub release: Option<ReleaseType>,
     /// The record label the tags name, empty when they name none. Not an `Option`: serde would
@@ -314,7 +334,8 @@ struct FallbackProbe {
     genres: Vec<String>,
     moods: Vec<String>,
     bpm: Option<f32>,
-    composers: Vec<String>,
+    /// Everyone the tags credit beyond the artists, as a role and a name.
+    people: Vec<(&'static str, String)>,
     languages: Vec<String>,
     label: Option<String>,
     compilation: bool,
@@ -394,7 +415,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
     let mut genres = Vec::new();
     let mut moods = Vec::new();
     let mut bpm = None;
-    let mut composers = Vec::new();
+    let mut people = Vec::new();
     let mut languages = Vec::new();
     let mut label = None;
     let mut compilation = false;
@@ -424,7 +445,23 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
                 StandardTag::Bpm(_) if bpm.is_none() => {
                     bpm = parse_bpm(&tag.raw.value.to_string());
                 }
-                StandardTag::Composer(_) => composers.extend(text()),
+                StandardTag::Composer(_) => people.extend(text().map(|name| ("Composer", name))),
+                StandardTag::Lyricist(_) => people.extend(text().map(|name| ("Lyricist", name))),
+                StandardTag::Writer(_) => people.extend(text().map(|name| ("Writer", name))),
+                StandardTag::Arranger(_) => people.extend(text().map(|name| ("Arranger", name))),
+                StandardTag::Conductor(_) => {
+                    people.extend(text().map(|name| ("Conductor", name)));
+                }
+                StandardTag::Performer(_) => {
+                    people.extend(text().map(|name| ("Performer", name)));
+                }
+                StandardTag::Remixer(_) => people.extend(text().map(|name| ("Remixer", name))),
+                StandardTag::Producer(_) => people.extend(text().map(|name| ("Producer", name))),
+                StandardTag::Engineer(_) => people.extend(text().map(|name| ("Engineer", name))),
+                StandardTag::MixEngineer(_) => {
+                    people.extend(text().map(|name| ("Mixing engineer", name)));
+                }
+                StandardTag::MixDj(_) => people.extend(text().map(|name| ("DJ mixer", name))),
                 StandardTag::Language(_) => languages.extend(text()),
                 StandardTag::Label(_) if label.is_none() => label = text(),
                 StandardTag::CompilationFlag(on) => compilation |= *on,
@@ -464,7 +501,7 @@ fn probe_symphonia_at(path: &Path, skip: u64) -> Option<FallbackProbe> {
         genres,
         moods,
         bpm,
-        composers,
+        people,
         languages,
         label,
         compilation,
@@ -556,6 +593,7 @@ pub fn track_from_file(
                 .map(|fb| fb.track_number)
                 .filter(|n| *n > 0)
         })
+        .or_else(|| numbered(&file_stem(path)).map(|(number, _)| number))
         .unwrap_or(0);
 
     let disc_number = tag
@@ -592,7 +630,7 @@ pub fn track_from_file(
             )
         })
         .or_else(|| fallback.as_ref()?.release_date);
-    let year = release_date.map(|date| date.year() as i32);
+    let year = release_date.map_or(0, |date| date.year() as i32);
 
     let release = match tag {
         Some(tag) => release_type(
@@ -605,7 +643,7 @@ pub fn track_from_file(
             .and_then(|fb| release_type(fb.release.iter().map(String::as_str), fb.compilation)),
     };
 
-    let (genres, moods, bpm, composers, languages, label) = match (tag, fallback) {
+    let (genres, moods, bpm, languages, label) = match (tag, fallback) {
         (Some(tag), _) => {
             let listed = |key| clean_multiple(tag.get_strings(key));
             (
@@ -614,7 +652,6 @@ pub fn track_from_file(
                 [ItemKey::Bpm, ItemKey::IntegerBpm]
                     .into_iter()
                     .find_map(|key| parse_bpm(tag.get_string(key)?)),
-                listed(ItemKey::Composer),
                 listed(ItemKey::Language),
                 listed(ItemKey::Label)
                     .into_iter()
@@ -627,30 +664,11 @@ pub fn track_from_file(
             fb.genres,
             fb.moods,
             fb.bpm,
-            fb.composers,
             fb.languages,
             fb.label.unwrap_or_default(),
         ),
         (None, None) => Default::default(),
     };
-    // The view credits the track artists itself only while the track has no credits at all.
-    let credits = match composers.is_empty() {
-        true => Vec::new(),
-        false => track_artist_refs
-            .iter()
-            .map(|artist| Credit {
-                name: artist.name.clone(),
-                role: "Main artist".to_owned(),
-                id: artist.id.clone(),
-            })
-            .chain(composers.into_iter().map(|name| Credit {
-                name,
-                role: "Composer".to_owned(),
-                id: None,
-            }))
-            .collect(),
-    };
-
     Some(Tagged {
         track: Track {
             id: Some(track_id(path)),
@@ -675,7 +693,6 @@ pub fn track_from_file(
                 moods,
                 bpm,
                 languages: languages.iter().map(|code| language_code(code)).collect(),
-                credits,
                 ..TrackMeta::default()
             }
             .into(),
@@ -825,12 +842,14 @@ fn folder_cover(dir: &Path) -> Option<String> {
     cover_among(&images)
 }
 
-/// Whether a file of this name could be a folder's album art or artist portrait, ignoring case.
+/// Whether a file of this name could be a folder's album art, artist portrait or artist banner,
+/// ignoring case.
 pub(super) fn is_art(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     COVER_NAMES
         .iter()
         .chain(ARTIST_NAMES)
+        .chain(BANNER_NAMES)
         .any(|known| name.eq_ignore_ascii_case(known))
 }
 
@@ -842,6 +861,11 @@ pub(super) fn cover_among(images: &[PathBuf]) -> Option<String> {
 /// The artist portrait among a folder's `images`, by the first of [`ARTIST_NAMES`] one matches.
 pub(super) fn portrait_among(images: &[PathBuf]) -> Option<String> {
     among(images, ARTIST_NAMES)
+}
+
+/// The artist banner among a folder's `images`, by the first of [`BANNER_NAMES`] one matches.
+pub(super) fn banner_among(images: &[PathBuf]) -> Option<String> {
+    among(images, BANNER_NAMES)
 }
 
 fn among(images: &[PathBuf], names: &[&str]) -> Option<String> {
@@ -1036,6 +1060,56 @@ fn language_code(code: &str) -> String {
     short.to_owned()
 }
 
+/// Everyone a file's tags credit beyond its artists, read from the file itself since the
+/// index keeps no credits. A file that cannot be read credits nobody.
+pub fn credits(path: &Path) -> Vec<Credit> {
+    let tagged = Probe::open(path).ok().and_then(|file| file.read().ok());
+    let tag = tagged
+        .as_ref()
+        .and_then(|file| file.primary_tag().or_else(|| file.first_tag()));
+    let people = match tag {
+        Some(tag) => CREDITED
+            .iter()
+            .flat_map(|(key, role)| {
+                clean_multiple(tag.get_strings(*key))
+                    .into_iter()
+                    .map(move |name| (*role, name))
+            })
+            .collect(),
+        None => probe_symphonia(path)
+            .map(|probe| probe.people)
+            .unwrap_or_default(),
+    };
+    people
+        .into_iter()
+        .map(|(role, name)| {
+            let (name, role) = match role {
+                "Performer" => performer(name),
+                role => (name, role.to_owned()),
+            };
+            Credit {
+                name,
+                role,
+                id: None,
+                section: None,
+            }
+        })
+        .collect()
+}
+
+/// A performer tag as a name and a role. Taggers write the instrument after the name, as in
+/// `Finn Guest (guitar)`, and a tag without one credits a plain performer.
+fn performer(tag: String) -> (String, String) {
+    if let Some((name, instrument)) = tag
+        .strip_suffix(')')
+        .and_then(|rest| rest.rsplit_once(" ("))
+        .filter(|(name, instrument)| !name.trim().is_empty() && !instrument.trim().is_empty())
+    {
+        return (name.trim().to_owned(), Credit::role_name(instrument));
+    }
+    (tag, "Performer".to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1052,7 +1126,7 @@ mod tests {
             },
             "album_artist": "New Order",
             "album_artists": [],
-            "year": null,
+            "year": 0,
             "release": null,
             "label": "",
         });
@@ -1076,6 +1150,30 @@ mod tests {
         let (title, artist) = infer_from_stem("01 - Bohemian Rhapsody");
         assert_eq!(title.as_deref(), Some("Bohemian Rhapsody"));
         assert_eq!(artist, None);
+    }
+
+    #[test]
+    fn a_file_without_a_track_tag_takes_its_number_from_its_name() {
+        let root = tempfile::tempdir().unwrap();
+        let tagged = |name: &str, comments: &[&str]| {
+            let path = root.path().join(name);
+            crate::tags::tests::flac(&path, comments);
+            track_from_file(&path, None, None, root.path())
+                .unwrap()
+                .track
+        };
+
+        let untagged = tagged(
+            "11 - Ain't She Sweet (Remastered).flac",
+            &["TITLE=Ain't She Sweet (Remastered)", "ALBUM=Anthology 1"],
+        );
+        assert_eq!(untagged.track_number, 11);
+
+        let tagged = tagged(
+            "11 - Free As A Bird.flac",
+            &["TITLE=Free As A Bird", "TRACKNUMBER=2"],
+        );
+        assert_eq!(tagged.track_number, 2);
     }
 
     #[test]

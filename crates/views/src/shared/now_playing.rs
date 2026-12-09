@@ -8,9 +8,9 @@ use router::{Destination, Link};
 use state::{Playback, QueuePosition};
 use ui::{ActiveTheme as _, Badge, ClippedText, Perch, Pinnable, Sparkle, Tails as _};
 
-use crate::shared::cells;
+use crate::shared::artist_links::ArtistLinks as _;
 use crate::shared::pins::Pinned as _;
-use crate::shared::transport::like;
+use crate::shared::transport::LikeButton;
 
 /// Opens the track menu of the view that draws the details at the pointer's window position.
 type OpenMenu<V> = fn(&mut V, Point<Pixels>, &mut Window, &mut Context<V>);
@@ -79,7 +79,7 @@ pub(crate) fn track_details<V: 'static>(
         .when(explicit, |this| {
             this.child(div().flex_none().child(Badge::explicit()))
         })
-        .child(like(track, playback, cx));
+        .child(LikeButton::new(track, playback, cx));
     let headline = match centered {
         true => {
             // Equal clearance on both sides keeps the title itself centered. Actions sit
@@ -128,7 +128,8 @@ pub(crate) fn track_details<V: 'static>(
         .flex_col()
         .line_height(gpui::relative(ui::STACKED_LEADING))
         .gap_1p5()
-        .when(centered, |this| this.items_center())
+        // Both lines stretch to the block's width and centre their own content, since a line
+        // centred by the block takes its whole text's width and runs past the block.
         .justify_center()
         .flex_1()
         .min_w_0()
@@ -138,7 +139,7 @@ pub(crate) fn track_details<V: 'static>(
             track.filter(|track| !track.artists.is_empty()),
             |this, track| {
                 this.child(
-                    cells::artist_links(
+                    ui::InlineLinks::artists(
                         "now-playing-artist",
                         &track.artist_refs,
                         track.artists.clone(),
