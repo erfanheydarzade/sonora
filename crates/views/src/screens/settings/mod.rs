@@ -525,12 +525,31 @@ impl SettingsView {
         let song_api_host_initial = settings.read(cx).song_api_host().to_owned();
         let song_api_port_initial = settings.read(cx).song_api_port().to_string();
         let song_api_token_initial = settings.read(cx).song_api_token().to_owned();
-        let song_api_host = cx.new(|cx| Input::new("settings-song-api-host-hint", cx).compact().name("settings-song-api-host"));
-        let song_api_port = cx.new(|cx| Input::new("settings-song-api-port-hint", cx).compact().name("settings-song-api-port"));
-        let song_api_token = cx.new(|cx| Input::new("settings-song-api-token-hint", cx).compact().name("settings-song-api-token").masked());
-        song_api_host.update(cx, |input, cx| input.set_text(song_api_host_initial.clone(), cx));
-        song_api_port.update(cx, |input, cx| input.set_text(song_api_port_initial.clone(), cx));
-        song_api_token.update(cx, |input, cx| input.set_text(song_api_token_initial.clone(), cx));
+        let song_api_host = cx.new(|cx| {
+            Input::new("settings-song-api-host-hint", cx)
+                .compact()
+                .name("settings-song-api-host")
+        });
+        let song_api_port = cx.new(|cx| {
+            Input::new("settings-song-api-port-hint", cx)
+                .compact()
+                .name("settings-song-api-port")
+        });
+        let song_api_token = cx.new(|cx| {
+            Input::new("settings-song-api-token-hint", cx)
+                .compact()
+                .name("settings-song-api-token")
+                .masked()
+        });
+        song_api_host.update(cx, |input, cx| {
+            input.set_text(song_api_host_initial.clone(), cx)
+        });
+        song_api_port.update(cx, |input, cx| {
+            input.set_text(song_api_port_initial.clone(), cx)
+        });
+        song_api_token.update(cx, |input, cx| {
+            input.set_text(song_api_token_initial.clone(), cx)
+        });
         cx.observe(&song_api_host, |_, _, cx| cx.notify()).detach();
         cx.observe(&song_api_port, |_, _, cx| cx.notify()).detach();
         cx.observe(&song_api_token, |_, _, cx| cx.notify()).detach();

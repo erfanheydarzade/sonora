@@ -2446,7 +2446,13 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_song_api_config(&mut self, host: String, port: u16, token: String, cx: &mut Context<Self>) {
+    pub fn set_song_api_config(
+        &mut self,
+        host: String,
+        port: u16,
+        token: String,
+        cx: &mut Context<Self>,
+    ) {
         if self.values.song_api.host == host
             && self.values.song_api.port == port
             && self.values.song_api.token == token
@@ -2460,13 +2466,17 @@ impl AppSettings {
     }
 
     pub fn set_song_api_auto_start(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.values.song_api.auto_start == enabled { return; }
+        if self.values.song_api.auto_start == enabled {
+            return;
+        }
         self.values.song_api.auto_start = enabled;
         self.schedule_save(cx);
     }
 
     pub fn set_song_api_share_artwork(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.values.song_api.share_artwork == enabled { return; }
+        if self.values.song_api.share_artwork == enabled {
+            return;
+        }
         self.values.song_api.share_artwork = enabled;
         self.schedule_save(cx);
     }
