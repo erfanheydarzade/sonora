@@ -12,6 +12,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Share the current track, playback state and synchronized lyrics with local apps.
 - Let local clients fetch the current track's cover as image bytes through the Song API.
 - Album and playlist pages show their blurred cover behind the header.
+- Use Sonora in Traditional Chinese, picked automatically on matching systems.
 
 ### Changed
 
@@ -28,6 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The buttons on the Customize panels page sit centred in full rows instead of leaning to one side.
 - Notifications slide out from the player bar in every layout and keep clear of the fullscreen player's controls and the cover view's buttons.
 - Apple Music likes go through while Apple's library is briefly busy.
+- The queue no longer empties when Soloist skips past a song on its own.
+- Moving and resizing elements glide smoothly instead of stepping a pixel at a time.
 
 ## [0.53.0] - 2026-12-08
 
