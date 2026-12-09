@@ -2346,7 +2346,15 @@ impl AppSettings {
             return;
         }
         self.values.library.folders = folders;
-        self.schedule_save(cx);
+        cx.notify();
+
+        // Folder selection is an explicit library change, not a preference worth debouncing:
+        // persist it before returning so an immediate exit cannot lose the chosen roots.
+        self.save = None;
+        if let SettingsSave::Retry(error) = self.save_now(None) {
+            log::error!("settings: cannot save local music folders: {error}");
+            self.save_quietly(cx);
+        }
     }
 
     /// Persists playback's volume without invalidating views that observe preferences.
@@ -3348,7 +3356,7 @@ impl AppSettings {
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             for attempt in 0..=SAVE_RETRIES {
-                let Ok(result) = this.update(cx, |this, cx| this.save_now(cx)) else {
+                let Ok(result) = this.update(cx, |this, cx| this.save_now(Some(cx))) else {
                     break;
                 };
                 let SettingsSave::Retry(error) = result else {
@@ -3402,7 +3410,13 @@ impl AppSettings {
     /// Writes any runtime state not yet on disk before the app exits, waiting for a write
     /// already under way.
     pub fn save_state_on_quit(&mut self, cx: &mut Context<Self>) {
-        cx.on_app_quit(|this, _| {
+        cx.on_app_quit(|this, cx| {
+            // A pending debounce is dropped when its task is cancelled, so flush preferences
+            // synchronously before the app quits.
+            this.save = None;
+            if let SettingsSave::Retry(error) = this.save_now(Some(cx)) {
+                log::error!("settings: cannot save settings on quit: {error}");
+            }
             this.save_state = None;
             this.save_position = None;
             if this.state_changed {
@@ -3432,7 +3446,7 @@ impl AppSettings {
 
     /// Writes `settings.toml` now, or logs why it cannot. A save skipped because another
     /// program changed the file warns the user when the reload that follows drops their change.
-    fn save_now(&mut self, cx: &mut App) -> SettingsSave {
+    fn save_now(&mut self, mut cx: Option<&mut App>) -> SettingsSave {
         if !self.writable {
             return SettingsSave::Complete;
         }
@@ -3468,6 +3482,7 @@ impl AppSettings {
             if current
                 .as_deref()
                 .is_some_and(|current| overrides(current, &self.values))
+                && let Some(cx) = cx.take()
             {
                 Toasts::show(Outcome::Warning, "toast-settings-overwritten", cx);
             }
@@ -4176,6 +4191,21 @@ mod tests {
     use super::*;
     use crate::queue::Stub;
     use ui::PinKind;
+
+    #[test]
+    fn local_folders_survive_a_settings_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("settings.toml");
+        let folders = vec![root.path().join("Music"), root.path().join("Archive")];
+        let mut values = Values::default();
+        values.library.folders = folders.clone();
+        let bytes = file::write(&values, "").unwrap();
+        save_settings(&path, bytes.as_bytes(), None).expect("settings save");
+
+        let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
+        let settings = AppSettings::load_from(path, store);
+        assert_eq!(settings.local_folders(), folders.as_slice());
+    }
 
     #[test]
     fn taskbar_progress_defaults_on_and_loads_off_from_settings_after_a_restart() {
