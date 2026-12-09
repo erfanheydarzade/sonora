@@ -148,7 +148,7 @@ impl SettingsView {
             .small()
             .label(t!("common-copy"))
             .on_click(cx.listener({
-                let url = rest_copy_url.clone();
+                let url = rest_copy_url;
                 move |_, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 }
@@ -158,7 +158,7 @@ impl SettingsView {
             .small()
             .label(t!("common-copy"))
             .on_click(cx.listener({
-                let url = websocket_copy_url.clone();
+                let url = websocket_copy_url;
                 move |_, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
                 }

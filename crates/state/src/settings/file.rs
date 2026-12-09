@@ -102,6 +102,11 @@ const SECTIONS: &[Section] = &[
         open: false,
     },
     Section {
+        table: "song_api",
+        comment: "The local Song API listener",
+        open: false,
+    },
+    Section {
         table: "discord",
         comment: "The Discord status",
         open: false,
