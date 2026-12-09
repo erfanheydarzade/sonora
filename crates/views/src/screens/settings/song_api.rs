@@ -364,7 +364,6 @@ fn encode_query_component(value: &str) -> String {
     encoded
 }
 
-
 fn settings_row(title: impl Into<SharedString>, control: impl IntoElement) -> AnyElement {
     Row::new(title.into(), control).into_any_element()
 }
