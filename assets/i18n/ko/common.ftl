@@ -63,6 +63,7 @@ nav-search = 검색
 nav-library = 내 라이브러리
 sidebar-library = 라이브러리
 nav-settings = 설정
+account-view = 계정 보기
 account-manage = 계정 관리
 account-label-numbered = { $label } ({$number })
 nav-songs = 곡
@@ -92,6 +93,7 @@ toolbar-menu = 도구 모음
 toolbar-sidebar = 사이드바
 toolbar-sidebar-right = 가사 및 재생 목록
 panels-slot-title-start = 제목 표시줄(시작)
+panels-slot-title-center = 제목 표시줄(중앙)
 panels-slot-title-end = 제목 표시줄(끝)
 panels-slot-sidebar = 사이드바
 panels-slot-library = 사이드바 라이브러리
@@ -213,6 +215,7 @@ kind-album = 앨범
 kind-playlist = 플레이리스트
 kind-folder = 폴더
 kind-station = 라디오 방송국
+kind-provider-station = 방송국
 
 # song languages
 language-ar = 아랍어

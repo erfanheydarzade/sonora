@@ -15,14 +15,19 @@ use ui::{ActiveTheme as _, Label, snapped};
 
 use crate::chrome::Chrome;
 
+mod body;
+mod interlude;
+mod placed;
 mod queue;
+mod rows;
 mod sheet;
 mod verse;
+mod words;
 
 use queue::QueuePanel;
 use sheet::LyricsSheet;
 
-pub(crate) use sheet::VerseLook;
+pub(crate) use sheet::{PerchMoved, VerseLook};
 pub(crate) use verse::{verse, verse_gap, verse_sizes};
 
 /// How many frames in a row a panel asks for to measure what its render could not.
@@ -46,6 +51,9 @@ struct PanelFrame {
     titled: bool,
     /// How far above the panel's bottom its scrollbar ends, clear of the fullscreen corner.
     bar_clearance: Pixels,
+    /// Whether the controls of an untitled panel keep clear of the window controls at the
+    /// fullscreen player's top right.
+    corner: bool,
     /// Whether the panel is drawn anywhere. A hidden one leaves what it shows alone, and draws
     /// once as it shows again to catch up with it.
     visible: bool,
@@ -70,6 +78,8 @@ struct PanelHeader {
     /// The Fluent key of the title, resolved only when the title is drawn.
     title: &'static str,
     titled: bool,
+    /// Whether the controls of an untitled header keep clear of the corner button.
+    corner: bool,
     controls: Option<AnyElement>,
 }
 
@@ -85,12 +95,15 @@ impl Aside {
     ) -> Self {
         let queue_frame = PanelFrame::new(titled, tab == SideTab::Queue);
         let sheet_frame = PanelFrame::new(titled, tab == SideTab::Lyrics);
+        let sheet = cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx));
+        cx.subscribe(&sheet, |_, _, _: &PerchMoved, cx| cx.emit(PerchMoved))
+            .detach();
 
         Self {
             tab,
             titled,
             shown: true,
-            sheet: cx.new(|cx| LyricsSheet::new(&queue, playback.clone(), sheet_frame, cx)),
+            sheet,
             queue: cx.new(|cx| QueuePanel::new(queue, playback, queue_frame, cx)),
         }
     }
@@ -104,6 +117,12 @@ impl Aside {
         self.shown = shown;
         self.show_tab(cx);
         cx.notify();
+    }
+
+    /// Says whether the controls of the untitled panel keep clear of the fullscreen player's
+    /// top right corner, which a panel in a window of its own has no need to.
+    pub(crate) fn clear_corner(&mut self, corner: bool, cx: &mut Context<Self>) {
+        self.reframe(cx, |frame, _| frame.set_corner(corner));
     }
 
     /// Ends the panel's scrollbars `clearance` above its bottom, so they stop short of a control
@@ -122,8 +141,8 @@ impl Aside {
     pub(crate) fn scrollbar_active(&self, cx: &App) -> bool {
         match self.tab {
             SideTab::Lyrics => self.sheet.read(cx).scrollbar_active(cx),
-            // the members are never drawn here, but by `Members`
-            SideTab::Members => false,
+            // the members and comments are never drawn here, but by `Members` and `Comments`
+            SideTab::Members | SideTab::Comments => false,
             SideTab::Queue => self.queue.read(cx).scrollbar_active(cx),
         }
     }
@@ -149,7 +168,7 @@ impl Aside {
         match self.tab {
             SideTab::Queue => self.queue.read(cx).recall(window, cx),
             SideTab::Lyrics => self.sheet.update(cx, |sheet, cx| sheet.follow(cx)),
-            SideTab::Members => None,
+            SideTab::Members | SideTab::Comments => None,
         }
     }
 
@@ -181,6 +200,7 @@ impl PanelFrame {
         Self {
             titled,
             bar_clearance: Pixels::ZERO,
+            corner: !titled,
             visible,
             remeasure: Rc::default(),
         }
@@ -212,6 +232,16 @@ impl PanelFrame {
             return false;
         }
         self.bar_clearance = clearance;
+        true
+    }
+
+    /// Keeps the untitled header's controls clear of the corner or not, and answers whether that
+    /// moved them.
+    fn set_corner(&mut self, corner: bool) -> bool {
+        if self.corner == corner {
+            return false;
+        }
+        self.corner = corner;
         true
     }
 
@@ -262,6 +292,7 @@ impl PanelHeader {
         Self {
             title,
             titled: true,
+            corner: false,
             controls: None,
         }
     }
@@ -269,6 +300,11 @@ impl PanelHeader {
     /// Leaves the title out unless `titled`, for the panel the fullscreen player shows.
     fn titled(mut self, titled: bool) -> Self {
         self.titled = titled;
+        self
+    }
+
+    fn corner(mut self, corner: bool) -> Self {
+        self.corner = corner;
         self
     }
 
@@ -296,11 +332,14 @@ impl RenderOnce for PanelHeader {
                 this.child(Label::new(i18n::lookup(self.title, None)).eyebrow())
             })
             .when(!self.titled, |this| {
-                this.justify_end().pr(theme.metrics.control + px(8.))
+                this.justify_end()
+                    .when(self.corner, |this| this.pr(theme.metrics.control + px(8.)))
             })
             .children(self.controls)
     }
 }
+
+impl gpui::EventEmitter<PerchMoved> for Aside {}
 
 impl Render for Aside {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -311,6 +350,7 @@ impl Render for Aside {
                 SideTab::Queue => t!("queue-title"),
                 SideTab::Lyrics => t!("lyrics-title"),
                 SideTab::Members => t!("members-title"),
+                SideTab::Comments => t!("comments-title"),
             })
             .flex()
             .flex_col()
@@ -322,6 +362,9 @@ impl Render for Aside {
                 SideTab::Lyrics => this.child(self.sheet.clone()),
                 SideTab::Members => this.when(self.titled, |this| {
                     this.child(PanelHeader::new("members-title"))
+                }),
+                SideTab::Comments => this.when(self.titled, |this| {
+                    this.child(PanelHeader::new("comments-title"))
                 }),
             })
     }

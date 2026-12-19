@@ -1,7 +1,7 @@
 # Contributing to Sonora
 
-Before you build a feature, read the [vision](https://sonorahq.org/docs/vision) and the
-[roadmap](https://sonorahq.org/docs/roadmap). When unsure, please open an issue first.
+Before you build a feature, read the [vision](https://sonorahq.org/docs/vision). When
+unsure, please open an issue first.
 We hate closing pull requests for changes that don't align with the vision as much as
 you do.
 
@@ -15,7 +15,7 @@ cargo run --locked --package sonora
 ```
 
 Without Nix you need [rustup](https://rustup.rs), which picks up `rust-toolchain.toml`, plus a
-C++ compiler, `cmake`, `pkg-config`, `mold`, and the development packages for ALSA, D-Bus,
+C++ compiler, `cmake`, `pkg-config` and the development packages for ALSA, D-Bus,
 fontconfig, libxkbcommon, libxcb, libX11 and SQLite. Running it also needs a Vulkan driver. Install
 those from your package manager.
 

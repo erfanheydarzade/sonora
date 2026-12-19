@@ -239,6 +239,8 @@ pub enum SideTab {
     Lyrics,
     /// The people in the Sonora Session or Spotify Jam the listener is in.
     Members,
+    /// The listeners' comments on the song playing, on a provider that keeps them.
+    Comments,
 }
 
 /// The writing systems lyrics romanization applies to. Only CJK are enabled by default.
@@ -307,13 +309,13 @@ pub struct VisualizerScreens {
 
 impl VisualizerScreens {
     /// Whether the visualizer is drawn while the fullscreen player shows `panel`, which is the
-    /// cover alone when there is none. The members panel never shows there.
+    /// cover alone when there is none. The members and comments panels never show there.
     pub fn contains(self, panel: Option<SideTab>) -> bool {
         match panel {
             None => self.cover,
             Some(SideTab::Lyrics) => self.lyrics,
             Some(SideTab::Queue) => self.queue,
-            Some(SideTab::Members) => false,
+            Some(SideTab::Members | SideTab::Comments) => false,
         }
     }
 
@@ -322,7 +324,7 @@ impl VisualizerScreens {
             None => self.cover = shown,
             Some(SideTab::Lyrics) => self.lyrics = shown,
             Some(SideTab::Queue) => self.queue = shown,
-            Some(SideTab::Members) => {}
+            Some(SideTab::Members | SideTab::Comments) => {}
         }
     }
 }
@@ -417,14 +419,15 @@ const DEFAULT_STARTUP: &str = "home";
 pub const SYSTEM_FONT: &str = "auto";
 /// Every lyrics source Sonora knows by the name its provider reports, in the order a fresh
 /// install prefers them.
-pub const LYRICS_SOURCES: [&str; 10] = [
+pub const LYRICS_SOURCES: [&str; 11] = [
     LOCAL,
     "Subsonic",
     "Jellyfin",
     "Plex",
+    lyrics::UNISON,
+    "Apple Music",
     "Spotify",
     "YouTube Music",
-    "Apple Music",
     "LrcLib",
     "Kugou",
     "NetEase",
@@ -530,12 +533,16 @@ struct Appearance {
     /// How wide pages stretch on a wide window, by its id. See `PageWidth`.
     page_width: String,
     font_size: f32,
+    /// How many times larger than the display's own scale the whole interface draws, icons
+    /// and spacing included.
+    interface_scale: f32,
     /// Whether the app paints its frosted treatments. The key kept its old name, which stood
     /// for a blurred desktop behind the window, so a stored preference carries over.
     blur: bool,
     fullscreen_controls_autohide: String,
     /// Whether artists, albums and playlists lay a banner or their washed cover behind the hero,
-    /// which then stands lower to leave it room. Set only in settings.toml.
+    /// and pages without a picture a darkened accent, with the hero standing lower to leave it room.
+    /// Set only in settings.toml.
     backdrops: bool,
 }
 
@@ -545,6 +552,11 @@ struct Appearance {
 struct WindowStyle {
     transparent: bool,
     transparency: f32,
+    /// The image laid behind the whole window, by its path. None leaves the window plain.
+    background_image: Option<PathBuf>,
+    /// How see-through the window is over `background_image`. It is kept apart from
+    /// `transparency`, so taking the image away leaves the window as it was before.
+    background_image_transparency: f32,
     /// Whether a see-through window asks the platform to blur the desktop behind it.
     blur: bool,
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -650,6 +662,9 @@ struct Output {
 #[serde(default)]
 struct Equalizer {
     enabled: bool,
+    /// Whether the output is limited under full scale while the equalizer is on, so a boost can
+    /// play without a preamp turning everything down.
+    limiter: bool,
     /// The name of the profile that plays, empty for the unnamed one presets load into. An older
     /// Sonora stored a position here, which reads as empty.
     #[serde(deserialize_with = "read_profile_name")]
@@ -993,6 +1008,7 @@ impl Default for Appearance {
             row_size: RowSize::default().id().to_owned(),
             page_width: PageWidth::default().id().to_owned(),
             font_size: DEFAULT_FONT_SIZE,
+            interface_scale: 1.,
             blur: true,
             fullscreen_controls_autohide: FullscreenControlsAutohide::Automatic.id().to_owned(),
             backdrops: true,
@@ -1005,6 +1021,8 @@ impl Default for WindowStyle {
         Self {
             transparent: false,
             transparency: ui::BACKDROP_TRANSPARENCY,
+            background_image: None,
+            background_image_transparency: ui::WALLPAPER_TRANSPARENCY,
             blur: true,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             server_side_decorations: true,
@@ -1089,7 +1107,7 @@ impl Default for Lyrics {
             // Kugou and NetEase, the last two, start switched off.
             sources: {
                 // sorted, as switching a source keeps them
-                let mut sources: Vec<String> = LYRICS_SOURCES[..8]
+                let mut sources: Vec<String> = LYRICS_SOURCES[..9]
                     .iter()
                     .map(|name| name.to_string())
                     .collect();
@@ -1205,7 +1223,11 @@ struct StateValues {
     shuffle: bool,
     repeat: Repeat,
     radio: bool,
-    provider: String,
+    /// The provider the last session signed in to, or `None` while nothing was ever chosen or
+    /// every account was signed out. It is left out of the saved value when `None`, so an older
+    /// build reads its own default instead of failing on a null.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     tables: HashMap<String, Layout>,
     sorting: HashMap<String, Option<Sorting>>,
     filters: HashMap<String, HashMap<String, FilterValue>>,
@@ -1217,6 +1239,7 @@ struct StateValues {
     sidebar_pin_reversed: bool,
     resume: Option<Resume>,
     window: Option<Frame>,
+    mini_player: Option<Frame>,
     system_theme: String,
     /// The variant last chosen in each theme family, by family id.
     theme_variants: HashMap<String, String>,
@@ -1229,6 +1252,9 @@ struct StateValues {
     equalizer_advanced: bool,
     /// The unnamed equalizer profile presets load into, while there is one.
     equalizer_scratch: Option<Profile>,
+    /// Whether the tag editor puts back the dates of the files it rewrites, as the listener
+    /// last left its checkbox.
+    keep_tag_dates: bool,
 }
 
 impl Default for StateValues {
@@ -1245,7 +1271,7 @@ impl Default for StateValues {
             shuffle: false,
             repeat: Repeat::Off,
             radio: true,
-            provider: "spotify".to_owned(),
+            provider: None,
             tables: HashMap::new(),
             sorting: HashMap::new(),
             filters: HashMap::new(),
@@ -1257,12 +1283,14 @@ impl Default for StateValues {
             sidebar_pin_reversed: false,
             resume: None,
             window: None,
+            mini_player: None,
             system_theme: ThemeKind::Dark.id().to_owned(),
             theme_variants: HashMap::new(),
             picks: Vec::new(),
             silenced_requirements: Vec::new(),
             equalizer_advanced: false,
             equalizer_scratch: None,
+            keep_tag_dates: false,
         }
     }
 }
@@ -1419,6 +1447,7 @@ pub struct AppSettings {
     /// Set from a runtime state change until the debounce stages it for writing.
     state_changed: bool,
     watch: Option<Subscription>,
+    mini_watch: Option<Subscription>,
     writable: bool,
     /// What `settings.toml` held when it was last read or written, so the watcher can tell our
     /// own writes from another program's and a save can edit the text in place.
@@ -1548,6 +1577,7 @@ impl AppSettings {
             save_position: None,
             state_changed: false,
             watch: None,
+            mini_watch: None,
             writable,
             disk,
             broken,
@@ -1989,12 +2019,16 @@ impl AppSettings {
         &self.values.general.font
     }
 
-    pub fn provider(&self) -> &str {
+    /// The provider to open at launch: the one picked for startup, or else the last one signed
+    /// in to. `None` means there is nothing to open and the sign-in page comes up. Older builds
+    /// wrote an empty slug for that, which reads as `None` too.
+    pub fn provider(&self) -> Option<&str> {
         self.values
             .general
             .provider
             .as_deref()
-            .unwrap_or(&self.state.provider)
+            .or(self.state.provider.as_deref())
+            .filter(|slug| !slug.is_empty())
     }
 
     /// The provider explicitly selected for startup, or `None` to restore the last-used provider.
@@ -2150,7 +2184,7 @@ impl AppSettings {
         PageWidth::from_id(&self.values.appearance.page_width)
     }
 
-    /// Whether artists, albums and playlists lay a banner behind the hero.
+    /// Whether pages lay a banner, a washed cover or a darkened accent behind the hero.
     pub fn backdrops(&self) -> bool {
         self.values.appearance.backdrops
     }
@@ -2257,15 +2291,37 @@ impl AppSettings {
             .clamp(ui::MIN_FONT, ui::MAX_FONT)
     }
 
-    pub fn transparent(&self) -> bool {
-        self.values.window.transparent
+    /// How many times larger than the display's own scale the window draws everything.
+    pub fn interface_scale(&self) -> f32 {
+        self.values
+            .appearance
+            .interface_scale
+            .clamp(ui::MIN_SCALE, ui::MAX_SCALE)
     }
 
+    /// Whether the window's fills are thinned to show what is behind them: the background
+    /// image when there is one, the desktop otherwise.
+    pub fn transparent(&self) -> bool {
+        match self.background_image() {
+            Some(_) => self.transparency() > 0.,
+            None => self.values.window.transparent,
+        }
+    }
+
+    /// How see-through the window is over the background image when there is one, and over
+    /// the desktop otherwise.
     pub fn transparency(&self) -> f32 {
-        self.values
-            .window
-            .transparency
-            .clamp(0., ui::MAX_TRANSPARENCY)
+        let window = &self.values.window;
+        match window.background_image {
+            Some(_) => window.background_image_transparency,
+            None => window.transparency,
+        }
+        .clamp(0., ui::MAX_TRANSPARENCY)
+    }
+
+    /// The image laid behind the whole window, when the listener chose one.
+    pub fn background_image(&self) -> Option<&Path> {
+        self.values.window.background_image.as_deref()
     }
 
     /// The colours and sizes the selected theme file sets, none for a built-in theme.
@@ -3084,6 +3140,16 @@ impl AppSettings {
         self.schedule_state_save(cx);
     }
 
+    /// Whether a tag edit leaves the modification time of the files it rewrites as it was.
+    pub fn keep_tag_dates(&self) -> bool {
+        self.state.keep_tag_dates
+    }
+
+    pub fn set_keep_tag_dates(&mut self, keep: bool, cx: &mut Context<Self>) {
+        self.state.keep_tag_dates = keep;
+        self.schedule_state_save(cx);
+    }
+
     pub fn set_startup(&mut self, screen: impl Into<String>, cx: &mut Context<Self>) {
         let screen = screen.into();
         if self.values.general.startup == screen {
@@ -3093,8 +3159,10 @@ impl AppSettings {
         self.schedule_save(cx);
     }
 
-    pub fn set_provider(&mut self, provider: impl Into<String>, cx: &mut Context<Self>) {
-        let provider = provider.into();
+    /// Remembers the provider a session signed in to, or forgets it with `None` once nothing is
+    /// left to open.
+    pub fn set_provider(&mut self, provider: Option<&str>, cx: &mut Context<Self>) {
+        let provider = provider.map(str::to_owned);
         if self.state.provider == provider {
             return;
         }
@@ -3317,13 +3385,43 @@ impl AppSettings {
         self.set_font_size(DEFAULT_FONT_SIZE, cx);
     }
 
-    pub fn set_transparent(&mut self, transparent: bool, cx: &mut Context<Self>) {
-        self.values.window.transparent = transparent;
+    /// Keeps `scale` to two decimals, so the file holds `1.1` rather than a float's tail.
+    pub fn set_interface_scale(&mut self, scale: f32, cx: &mut Context<Self>) {
+        let scale = (scale.clamp(ui::MIN_SCALE, ui::MAX_SCALE) * 100.).round() / 100.;
+        self.values.appearance.interface_scale = scale;
         self.schedule_save(cx);
     }
 
+    /// Makes the window see-through to the desktop or opaque. A window with a background
+    /// image shows that instead, at its own transparency, so this waits until the image goes.
+    pub fn set_transparent(&mut self, transparent: bool, cx: &mut Context<Self>) {
+        if self.background_image().is_none() {
+            self.values.window.transparent = transparent;
+        }
+        self.schedule_save(cx);
+    }
+
+    /// Sets how see-through the window is over what `transparency` reads: the background
+    /// image when there is one, the desktop otherwise.
     pub fn set_transparency(&mut self, transparency: f32, cx: &mut Context<Self>) {
-        self.values.window.transparency = transparency.clamp(0., ui::MAX_TRANSPARENCY);
+        let transparency = transparency.clamp(0., ui::MAX_TRANSPARENCY);
+        let window = &mut self.values.window;
+        match window.background_image {
+            Some(_) => window.background_image_transparency = transparency,
+            None => window.transparency = transparency,
+        }
+        self.schedule_save(cx);
+    }
+
+    /// Lays `image` behind the whole window, or takes the image away with none. A window that
+    /// had no image starts at `ui::WALLPAPER_TRANSPARENCY`, wherever the slider was left the last
+    /// time one was shown. Swapping one image for another keeps the slider where it is.
+    pub fn set_background_image(&mut self, image: Option<PathBuf>, cx: &mut Context<Self>) {
+        let window = &mut self.values.window;
+        if image.is_some() && window.background_image.is_none() {
+            window.background_image_transparency = ui::WALLPAPER_TRANSPARENCY;
+        }
+        window.background_image = image;
         self.schedule_save(cx);
     }
 
@@ -3343,6 +3441,23 @@ impl AppSettings {
         self.state.window = Some(frame);
         // Nothing draws the stored frame, so a move or resize wakes no observer.
         self.save_state_quietly(cx);
+    }
+
+    /// Saves the mini player's frame separately from the main window.
+    pub fn watch_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_mini_frame(window, cx);
+        self.mini_watch = Some(cx.observe_window_bounds(window, |this, window, cx| {
+            this.keep_mini_frame(window, cx);
+        }));
+    }
+
+    fn keep_mini_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let frame = Frame::of(window);
+        if !frame.sane() || self.state.mini_player == Some(frame) {
+            return;
+        }
+        self.state.mini_player = Some(frame);
+        self.schedule_state_save(cx);
     }
 
     /// Wakes observers and debounces a `settings.toml` write.
@@ -3755,6 +3870,37 @@ pub fn window_placement(least: Size<Pixels>, cx: &App) -> Option<(WindowBounds, 
 pub fn remember_window(window: &mut Window, cx: &mut App) {
     let settings = Sonora::global(cx).settings.clone();
     settings.update(cx, |settings, cx| settings.watch_window(window, cx));
+}
+
+/// Restores the mini player on a connected display, keeping its frame inside the usable area.
+pub fn mini_player_placement(least: Size<Pixels>, cx: &App) -> Option<(WindowBounds, DisplayId)> {
+    let frame = Sonora::global(cx).settings.read(cx).state.mini_player?;
+    if !frame.sane() {
+        return None;
+    }
+    let mut bounds = frame.placement(least).get_bounds();
+    let display = cx
+        .displays()
+        .into_iter()
+        .find(|display| display.bounds().contains(&bounds.center()))?;
+    let area = display.visible_bounds();
+    bounds.size.width = bounds.size.width.min(area.size.width);
+    bounds.size.height = bounds.size.height.min(area.size.height);
+    bounds.origin.x = bounds.origin.x.clamp(
+        area.origin.x,
+        (area.right() - bounds.size.width).max(area.origin.x),
+    );
+    bounds.origin.y = bounds.origin.y.clamp(
+        area.origin.y,
+        (area.bottom() - bounds.size.height).max(area.origin.y),
+    );
+    Some((WindowBounds::Windowed(bounds), display.id()))
+}
+
+/// Starts saving the mini player's position and size for the next launch.
+pub fn remember_mini_player(window: &mut Window, cx: &mut App) {
+    let settings = Sonora::global(cx).settings.clone();
+    settings.update(cx, |settings, cx| settings.watch_mini_player(window, cx));
 }
 
 /// Whether reloading `current` from disk would replace `ours`. A file that does not read is left
@@ -4273,9 +4419,10 @@ mod tests {
                 "Subsonic",
                 "Jellyfin",
                 "Plex",
+                "Unison",
+                "Apple Music",
                 "Spotify",
                 "YouTube Music",
-                "Apple Music",
                 "LrcLib",
                 "Kugou",
                 "NetEase"
@@ -4459,7 +4606,7 @@ mod tests {
         let store = StateStore::new(Database::at(path));
         let state = StateValues {
             volume: 0.2,
-            provider: "youtube".to_owned(),
+            provider: Some("youtube".to_owned()),
             sidebar_right_open: true,
             pinned: vec![held("spotify", "album")],
             ..StateValues::default()
@@ -4469,9 +4616,23 @@ mod tests {
         let loaded = store.load().expect("state loads").expect("state exists");
 
         assert_eq!(loaded.volume, 0.2);
-        assert_eq!(loaded.provider, "youtube");
+        assert_eq!(loaded.provider.as_deref(), Some("youtube"));
         assert!(loaded.sidebar_right_open);
         assert_eq!(loaded.pinned.len(), 1);
+    }
+
+    /// A first launch remembers no provider, and saving that writes no `provider` key, so an
+    /// older build that expects a string falls back to its own default instead of a decode error.
+    #[test]
+    fn runtime_state_without_a_provider_leaves_the_key_out() {
+        let fresh = StateValues::default();
+        assert_eq!(fresh.provider, None);
+
+        let encoded = serde_json::to_value(&fresh).unwrap();
+        assert!(encoded.get("provider").is_none());
+
+        let decoded: StateValues = serde_json::from_str("{}").unwrap();
+        assert_eq!(decoded.provider, None);
     }
 
     fn ids(pinned: &[Held]) -> Vec<&str> {

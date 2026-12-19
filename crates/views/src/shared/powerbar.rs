@@ -15,6 +15,7 @@ use ui::{
 };
 
 use crate::shared::hits::{HitActions as _, HitCard as _};
+use crate::shared::overlay::Overlay;
 use crate::shared::tracks::{PlaybackStatus, playback_status};
 use crate::shared::trouble;
 
@@ -233,7 +234,13 @@ impl Powerbar {
         let search = self.search.read(cx);
         let hits: Vec<Hit> = match search.query().trim().is_empty() {
             true => recent(cx),
-            false => search.hits().iter().take(MAX_HITS).cloned().collect(),
+            false => search
+                .hits()
+                .iter()
+                .filter(|hit| hit.opens())
+                .take(MAX_HITS)
+                .cloned()
+                .collect(),
         };
 
         // A result the arrow keys moved to keeps the cursor as a new answer reorders the list,
@@ -355,7 +362,7 @@ impl Powerbar {
     /// Whether `hit` is what plays right now, which turns its play button into pause.
     fn playing(&self, hit: &Hit, cx: &App) -> bool {
         match hit {
-            Hit::Song(_) | Hit::Station(_) => {
+            Hit::Song(_) | Hit::Radio(_) => {
                 self.current(hit) && self.playback_status.1 == Some(true)
             }
             _ => hit
@@ -497,7 +504,7 @@ impl Powerbar {
         let target = self.target();
         let song = matches!(target, Some(Hit::Song(_)));
         let enter = match target {
-            Some(Hit::Song(_) | Hit::Station(_)) => t!("common-play"),
+            Some(Hit::Song(_) | Hit::Radio(_) | Hit::Station(_)) => t!("common-play"),
             Some(_) => t!("powerbar-open"),
             None => t!("search-submit"),
         };
@@ -536,6 +543,12 @@ impl Powerbar {
                     t!("powerbar-queue"),
                 ))
             })
+    }
+}
+
+impl Overlay for Powerbar {
+    fn open(&self, _: &Window, _: &App) -> bool {
+        self.open || !self.shown.resting()
     }
 }
 
