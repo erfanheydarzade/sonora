@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.55.2] - 2026-12-20
+
+### Added
+
+- Expose playback, lyrics and optional artwork through a local HTTP and WebSocket Song API.
+
 ### Changed
 
 - Plain lyrics you scroll yourself stay put until you press follow.
@@ -3326,7 +3332,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Initial release: a native Spotify client with playback, an interactive queue, the saved library,
 search, album, playlist, artist and song pages, context menus and adaptive theming.
 
-[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.1...HEAD
+[unreleased]: https://github.com/sonorahq/sonora/compare/v0.55.2...HEAD
+[0.55.2]: https://github.com/sonorahq/sonora/compare/v0.55.1...v0.55.2
 [0.55.1]: https://github.com/sonorahq/sonora/compare/v0.55.0...v0.55.1
 [0.55.0]: https://github.com/sonorahq/sonora/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/sonorahq/sonora/compare/v0.53.0...v0.54.0
