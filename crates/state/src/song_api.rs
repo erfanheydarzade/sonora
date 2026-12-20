@@ -1417,6 +1417,7 @@ mod tests {
             album: None,
             duration: Some(Duration::from_secs(10)),
             writers: Vec::new(),
+            attribution: None,
         };
 
         let LyricsContent::Synced { lines } = lyrics_snapshot(&hit).content else {
