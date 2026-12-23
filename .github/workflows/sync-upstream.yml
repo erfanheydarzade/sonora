@@ -53,7 +53,7 @@ jobs:
               echo
               if [[ -n "$conflicts" ]]; then
                 while IFS= read -r file; do
-                  echo "- `$file`"
+                  printf -- '- `%s`\n' "$file"
                 done <<< "$conflicts"
               else
                 echo "Git reported a conflict but did not list paths."
@@ -138,7 +138,7 @@ jobs:
                 echo
                 if [[ -n "$conflicts" ]]; then
                   while IFS= read -r file; do
-                    echo "- `$file`"
+                    printf -- '- `%s`\n' "$file"
                   done <<< "$conflicts"
                 else
                   echo "Git reported a conflict but did not list paths."

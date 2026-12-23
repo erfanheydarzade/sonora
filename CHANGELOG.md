@@ -7,19 +7,43 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Smart shuffle mixes recommended songs into playlists and your liked songs.
+- Edit a Jellyfin server's address or sign-in, and give it a name.
+- Windows media widgets can toggle shuffle and repeat.
+- Radio stations show unsynced lyrics for the song on air.
+- Last.fm connects in the browser, with no API key or Pro account.
+- Start and join Spotify Jams while Soloist plays Spotify.
+- `sonora current` shows the codec, sample rate, transcoding and output device.
+- Discord shows the exact release cover for local files with MusicBrainz tags.
+- New releases from artists you follow on Tidal, Deezer and SoundCloud.
+
+### Changed
+
+- Plain lyrics you scroll yourself stay put until you press follow.
+- The mini player's heart sits beside its close button.
+- Quick picks made from your library include albums and new songs.
+- Home opens with Recently played and New releases on every service.
+
+### Fixed
+
+- Output devices stay listed while Direct to hardware holds a DAC on Linux.
+- Plain lyrics scroll smoothly instead of a pixel at a time.
+- Stay awake while playing keeps Linux Mint and MATE from suspending.
+- Soloist no longer stutters in a loop after sleep or a network change.
+- Touchpad volume swipes turn gently and follow natural scrolling.
+- Touchpad scrolling on Linux is faster, glides further and stops under resting fingers.
+- Screen readers and accessibility tools on Wayland see window bounds.
+- Blurred visualizer bars no longer flicker dark along the bottom of the player.
+- Spotify keeps working after the computer wakes from a long sleep.
+- Tidal albums on High and Low quality play without a gap between songs.
+
 ## [0.55.2] - 2026-12-20
 
 ### Added
 
 - Expose playback, lyrics and optional artwork through a local HTTP and WebSocket Song API.
-
-### Changed
-
-- Plain lyrics you scroll yourself stay put until you press follow.
-
-### Fixed
-
-- Plain lyrics scroll smoothly instead of a pixel at a time.
 
 ## [0.55.1] - 2026-12-20
 
