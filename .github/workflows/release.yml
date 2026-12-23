@@ -838,25 +838,52 @@ jobs:
           path: bundles
           merge-multiple: true
 
+      # Forks do not inherit the upstream repository's Actions secrets. They can still
+      # build and release the other packages; publishing a signed Flatpak repo is optional
+      # unless this is the upstream repository itself.
+      - name: check for the signing key
+        id: key
+        env:
+          KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${KEY//[[:space:]]/}" ]]; then
+            if [[ "$GITHUB_REPOSITORY" == "sonorahq/sonora" ]]; then
+              echo "::error::FLATPAK_GPG_KEY is required to publish the upstream Flatpak repository."
+              exit 1
+            fi
+            echo "::notice::Skipping signed Flatpak repository publication because FLATPAK_GPG_KEY is not configured for this fork."
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
       - name: system dependencies
+        if: steps.key.outputs.available == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak ostree
 
       - name: import the signing key
-        id: key
+        if: steps.key.outputs.available == 'true'
+        id: imported-key
         env:
           KEY: ${{ secrets.FLATPAK_GPG_KEY }}
         run: |
           set -euo pipefail
           GNUPGHOME="$(mktemp -d)"
           export GNUPGHOME
-          echo "$KEY" | gpg --batch --import
-          fingerprint="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')"
+          printf '%s\\n' "$KEY" | gpg --batch --import
+          fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
+          if [[ -z "$fingerprint" ]]; then
+            echo "::error::FLATPAK_GPG_KEY did not provide an importable private OpenPGP key."
+            exit 1
+          fi
           echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: fetch the published repo
+        if: steps.key.outputs.available == 'true'
         run: |
           set -euo pipefail
           git clone --depth 1 --branch flatpak-repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" site \
@@ -864,8 +891,9 @@ jobs:
           rm -rf site/.git
 
       - name: publish the bundles
+        if: steps.key.outputs.available == 'true'
         env:
-          FINGERPRINT: ${{ steps.key.outputs.fingerprint }}
+          FINGERPRINT: ${{ steps.imported-key.outputs.fingerprint }}
         run: |
           set -euo pipefail
           # Git cannot preserve OSTree's empty remote refs directory on the
@@ -890,17 +918,20 @@ jobs:
           cp -R packaging/flatpak/pages/. site/
 
       - name: export the bundles
+        if: steps.key.outputs.available == 'true'
         env:
           VERSION: ${{ inputs.tag || github.ref_name }}
         run: ./packaging/flatpak/export-bundles.sh site/repo "$VERSION" dist
 
       - uses: actions/upload-artifact@v7
+        if: steps.key.outputs.available == 'true'
         with:
           name: release-flatpak
           path: dist/*
           if-no-files-found: error
 
       - name: push the repo
+        if: steps.key.outputs.available == 'true'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.tag || github.ref_name }}
