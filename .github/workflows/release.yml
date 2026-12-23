@@ -873,7 +873,7 @@ jobs:
           set -euo pipefail
           GNUPGHOME="$(mktemp -d)"
           export GNUPGHOME
-          printf '%s\\n' "$KEY" | gpg --batch --import
+          printf '%s\n' "$KEY" | gpg --batch --import
           fingerprint="$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')"
           if [[ -z "$fingerprint" ]]; then
             echo "::error::FLATPAK_GPG_KEY did not provide an importable private OpenPGP key."
