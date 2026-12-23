@@ -59,16 +59,6 @@ Stream from your favorite services and play local files — all in one **native*
 
 ## Installation
 
-### macOS
-
-Install with [Brew](https://brew.sh/):
-
-```sh
-brew install --cask nolight132/tap/sonora
-```
-
-Or install the [disk image](https://github.com/sonorahq/sonora/releases/latest), which updates itself.
-
 ### Linux
 
 #### Arch
@@ -134,8 +124,6 @@ nix.settings = {
   extra-trusted-public-keys = [ "sonora.cachix.org-1:qbPeDsvZPbwUWHpQS5Oe0bjz5oHAVscHem+MCzwrc9Q=" ];
 };
 ```
-
-Building from source on macOS needs Xcode added to the Nix store, because the shaders compile with Apple's Metal compiler.
 
 Configuration with NixOS or Home Manager is provided by the module under `programs.sonora`.
 
@@ -242,8 +230,7 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 [SignPath Foundation](https://signpath.org).
 
 The Windows executable and installer are built by GitHub Actions from this repository and signed
-through SignPath. The macOS app and disk image are built the same way, signed with Sonora's
-Developer ID certificate and notarized by Apple.
+through SignPath.
 
 - Reviewers: members of sonorahq
 - Approvers: [@nolight132](https://github.com/nolight132)
