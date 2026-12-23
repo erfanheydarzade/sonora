@@ -159,7 +159,6 @@ jobs:
           esac
 
       - uses: actions/upload-artifact@v7
-        if: ${{ !inputs.reuse || runner.os != 'macOS' }}
         with:
           name: "${{ runner.os == 'Windows' && format('windows-{0}', matrix.target) || format('release-{0}', matrix.target) }}"
           path: dist/*
