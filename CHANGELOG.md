@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `sonora current` shows the codec, sample rate, transcoding and output device.
 - Discord shows the exact release cover for local files with MusicBrainz tags.
 - New releases from artists you follow on Tidal, Deezer and SoundCloud.
+- Choose whether Discord's member list shows the status name, artist or title.
 
 ### Changed
 
@@ -28,6 +29,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Clearing the queue stops its radio or station from refilling.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
 - Plain lyrics scroll smoothly instead of a pixel at a time.
 - Stay awake while playing keeps Linux Mint and MATE from suspending.
@@ -39,6 +41,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Spotify keeps working after the computer wakes from a long sleep.
 - Tidal albums on High and Low quality play without a gap between songs.
 - Symlinked themes load, so Home Manager can manage them.
+- Artist pages list albums and singles together, newest first.
+- Shutting down the computer no longer signs you out of Spotify.
 
 ## [0.55.2] - 2026-12-20
 
