@@ -1,8 +1,8 @@
 {
   description = "A native, familiar music streaming client";
 
-  # CI builds the `stable` and `nightly` branches and every push to main for Linux and Apple
-  # silicon macOS and pushes the result here, so the package downloads instead of compiling.
+  # CI builds the `stable` and `nightly` branches and every push to main for Linux, then pushes
+  # the result here so the package downloads instead of compiling.
   nixConfig = {
     extra-substituters = [ "https://sonora.cachix.org" ];
     extra-trusted-public-keys = [
@@ -30,9 +30,14 @@
     let
       inherit (nixpkgs) lib;
 
+      supportedSystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+
       forEachSystem =
         fn:
-        lib.genAttrs lib.systems.flakeExposed (
+        lib.genAttrs supportedSystems (
           system:
           let
             pkgs = import nixpkgs {
@@ -345,7 +350,7 @@
               ofl
               isc
             ];
-            platforms = lib.platforms.linux ++ lib.platforms.darwin;
+            platforms = lib.platforms.linux;
           };
 
         in
