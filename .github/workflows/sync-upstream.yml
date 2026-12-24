@@ -9,6 +9,8 @@ on:
       - main
     paths:
       - .github/workflows/sync-upstream.yml
+      - crates/state/src/settings.rs
+      - crates/state/src/settings/song_api_settings.rs
 
 permissions:
   contents: write
@@ -28,6 +30,9 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - name: Install the pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+
       - name: Configure Git
         run: |
           git config user.name "github-actions[bot]"
@@ -45,23 +50,93 @@ jobs:
           set -euo pipefail
           git checkout -B main origin/main
 
+          resolve_expected_conflicts() {
+            local conflicts="$1"
+            local unexpected=""
+            while IFS= read -r file; do
+              [[ -n "$file" ]] || continue
+              case "$file" in
+                Cargo.lock|crates/state/src/settings.rs) ;;
+                *) unexpected+="$file"$'\n' ;;
+              esac
+            done <<< "$conflicts"
+
+            if [[ -n "$unexpected" ]]; then
+              echo "::error::Unexpected upstream conflicts:"
+              printf '%s' "$unexpected"
+              return 1
+            fi
+
+            if grep -qx 'Cargo.lock' <<< "$conflicts"; then
+              git checkout --theirs -- Cargo.lock
+              git add Cargo.lock
+            fi
+
+            if grep -qx 'crates/state/src/settings.rs' <<< "$conflicts"; then
+              git checkout --theirs -- crates/state/src/settings.rs
+              python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("crates/state/src/settings.rs")
+          source = path.read_text()
+
+          if "mod song_api_settings;" not in source:
+              marker = "mod legacy;\n"
+              if marker not in source:
+                  raise SystemExit("Cannot safely restore Song API module declaration")
+              source = source.replace(marker, marker + "mod song_api_settings;\n", 1)
+
+          if "use self::song_api_settings::SongApiSettings;" not in source:
+              marker = "pub use self::equalizer::equalizer_profile_label;\n"
+              if marker not in source:
+                  raise SystemExit("Cannot safely restore Song API settings import")
+              source = source.replace(
+                  marker,
+                  "use self::song_api_settings::SongApiSettings;\n\n" + marker,
+                  1,
+              )
+
+          if "song_api: SongApiSettings," not in source:
+              start = source.find("struct Values {")
+              if start < 0:
+                  raise SystemExit("Cannot find Values struct while restoring Song API field")
+              marker = "    sessions: Sessions,\n"
+              index = source.find(marker, start)
+              if index < 0:
+                  raise SystemExit("Cannot safely restore Song API field in Values")
+              index += len(marker)
+              source = source[:index] + "    song_api: SongApiSettings,\n" + source[index:]
+
+          if not Path("crates/state/src/settings/song_api_settings.rs").is_file():
+              raise SystemExit("Song API settings module file is missing on this branch")
+
+          path.write_text(source)
+          PY
+              git add crates/state/src/settings.rs
+            fi
+
+            git commit --no-edit
+          }
+
           if ! git merge --no-edit upstream/main; then
             conflicts="$(git diff --name-only --diff-filter=U || true)"
-            git merge --abort || true
-            {
-              echo "## Upstream sync found a conflict in the fork main branch"
-              echo
-              if [[ -n "$conflicts" ]]; then
-                while IFS= read -r file; do
-                  printf -- '- `%s`\n' "$file"
-                done <<< "$conflicts"
-              else
-                echo "Git reported a conflict but did not list paths."
-              fi
-              echo
-              echo "The remote main branch was left unchanged."
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+            if [[ -z "$conflicts" ]]; then
+              git merge --abort || true
+              echo "::error::Merge failed without a recoverable conflict list."
+              exit 1
+            fi
+            if ! resolve_expected_conflicts "$conflicts"; then
+              git merge --abort || true
+              echo "::error::Upstream merge stopped; main was not pushed."
+              exit 1
+            fi
+          fi
+
+          # Resolve the lockfile from the merged manifests without upgrading unrelated crates.
+          cargo metadata --format-version 1 > /dev/null
+          git add Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "build: refresh Cargo.lock after upstream sync"
           fi
 
           if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
@@ -125,6 +200,11 @@ jobs:
             git checkout -B "$branch" "refs/remotes/origin/$branch"
 
             if git merge --no-edit upstream/main; then
+              cargo metadata --format-version 1 > /dev/null
+              git add Cargo.lock
+              if ! git diff --cached --quiet; then
+                git commit -m "build: refresh Cargo.lock after upstream sync"
+              fi
               if [[ "$(git rev-parse HEAD)" != "$(git rev-parse "refs/remotes/origin/$branch")" ]]; then
                 git push origin "HEAD:refs/heads/$branch"
               fi
