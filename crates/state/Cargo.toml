@@ -63,5 +63,8 @@ objc2-io-kit.workspace = true
 [build-dependencies]
 embed.workspace = true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

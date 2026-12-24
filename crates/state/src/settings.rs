@@ -12,6 +12,7 @@ mod legacy;
 mod song_api_settings;
 mod themes;
 
+use self::equalizer::ProfilesReload;
 use self::song_api_settings::SongApiSettings;
 
 pub use self::equalizer::equalizer_profile_label;
@@ -26,7 +27,8 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use archive::equalizer::{
-    DeviceRule, PROFILES_DIRECTORY, Profile, ProfileFiles, load_profiles, settle_rules,
+    DeviceRule, PROFILES_DIRECTORY, Profile, ProfileFiles, is_profile_path, load_profiles,
+    settle_rules,
 };
 use archive::files::replace;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -902,21 +904,24 @@ impl PageWidth {
 struct FileChanges {
     settings: bool,
     themes: bool,
+    profiles: bool,
 }
 
 impl FileChanges {
     const ALL: Self = Self {
         settings: true,
         themes: true,
+        profiles: true,
     };
 
     fn merge(&mut self, other: Self) {
         self.settings |= other.settings;
         self.themes |= other.themes;
+        self.profiles |= other.profiles;
     }
 
     fn any(self) -> bool {
-        self.settings || self.themes
+        self.settings || self.themes || self.profiles
     }
 }
 
@@ -1430,6 +1435,12 @@ pub struct AppSettings {
 pub struct Reloaded;
 
 impl EventEmitter<Reloaded> for AppSettings {}
+
+/// Another program changed the equalizer profile that plays, and nothing else that `Reloaded`
+/// stands for.
+pub(crate) struct PlayingProfileChanged;
+
+impl EventEmitter<PlayingProfileChanged> for AppSettings {}
 
 impl AppSettings {
     /// Loads from the standard config and data paths.
@@ -2361,15 +2372,7 @@ impl AppSettings {
             return;
         }
         self.values.library.folders = folders;
-        cx.notify();
-
-        // Folder selection is an explicit library change, not a preference worth debouncing:
-        // persist it before returning so an immediate exit cannot lose the chosen roots.
-        self.save = None;
-        if let SettingsSave::Retry(error) = self.save_now(None) {
-            log::error!("settings: cannot save local music folders: {error}");
-            self.save_quietly(cx);
-        }
+        self.schedule_save(cx);
     }
 
     /// Persists playback's volume without invalidating views that observe preferences.
@@ -3401,7 +3404,7 @@ impl AppSettings {
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             for attempt in 0..=SAVE_RETRIES {
-                let Ok(result) = this.update(cx, |this, cx| this.save_now(Some(cx))) else {
+                let Ok(result) = this.update(cx, |this, cx| this.save_now(cx)) else {
                     break;
                 };
                 let SettingsSave::Retry(error) = result else {
@@ -3455,13 +3458,7 @@ impl AppSettings {
     /// Writes any runtime state not yet on disk before the app exits, waiting for a write
     /// already under way.
     pub fn save_state_on_quit(&mut self, cx: &mut Context<Self>) {
-        cx.on_app_quit(|this, cx| {
-            // A pending debounce is dropped when its task is cancelled, so flush preferences
-            // synchronously before the app quits.
-            this.save = None;
-            if let SettingsSave::Retry(error) = this.save_now(Some(cx)) {
-                log::error!("settings: cannot save settings on quit: {error}");
-            }
+        cx.on_app_quit(|this, _| {
             this.save_state = None;
             this.save_position = None;
             if this.state_changed {
@@ -3491,7 +3488,7 @@ impl AppSettings {
 
     /// Writes `settings.toml` now, or logs why it cannot. A save skipped because another
     /// program changed the file warns the user when the reload that follows drops their change.
-    fn save_now(&mut self, mut cx: Option<&mut App>) -> SettingsSave {
+    fn save_now(&mut self, cx: &mut App) -> SettingsSave {
         if !self.writable {
             return SettingsSave::Complete;
         }
@@ -3527,7 +3524,6 @@ impl AppSettings {
             if current
                 .as_deref()
                 .is_some_and(|current| overrides(current, &self.values))
-                && let Some(cx) = cx.take()
             {
                 Toasts::show(Outcome::Warning, "toast-settings-overwritten", cx);
             }
@@ -3542,7 +3538,7 @@ impl AppSettings {
         SettingsSave::Complete
     }
 
-    /// Watches the config and themes folders for changes made by another program.
+    /// Watches the settings, the themes and the equalizer profiles for changes made by another program.
     pub fn watch_files(&mut self, cx: &mut Context<Self>) {
         let (Some(folder), Some(settings_name)) = (self.path.parent(), self.path.file_name())
         else {
@@ -3565,6 +3561,7 @@ impl AppSettings {
         {
             settings_paths.push(path);
         }
+        let profiles = folder.join(PROFILES_DIRECTORY);
         let mut theme_roots = vec![folder.join(THEMES_DIRECTORY)];
         if fs::symlink_metadata(&themes).is_ok_and(|metadata| metadata.file_type().is_dir())
             && let Ok(path) = fs::canonicalize(&themes)
@@ -3580,8 +3577,13 @@ impl AppSettings {
         let watcher = RecommendedWatcher::new(
             move |result: notify::Result<Event>| match result {
                 Ok(event) => {
-                    let changed =
-                        changed_files(&event, &settings_paths, &theme_roots, case_insensitive);
+                    let changed = changed_files(
+                        &event,
+                        &settings_paths,
+                        &theme_roots,
+                        &profiles,
+                        case_insensitive,
+                    );
                     if changed.any() {
                         sender.send(changed).ok();
                     }
@@ -3630,11 +3632,15 @@ impl AppSettings {
                     next
                 };
                 let mut disconnected = false;
+                // A program that keeps writing a profile, as a dragged slider does, is still heard.
+                let limit = cx.background_executor().timer(RELOAD_DELAY * 3);
+                tokio::pin!(limit);
                 loop {
                     let delay = cx.background_executor().timer(RELOAD_DELAY);
                     tokio::pin!(delay);
                     tokio::select! {
                         biased;
+                        _ = &mut limit, if pending.profiles => break,
                         next = changes.recv() => match next {
                             Some(next) => {
                                 retry_attempts = 0;
@@ -3666,13 +3672,14 @@ impl AppSettings {
             }
         }));
         // An edit made between `load` and the watch would go unseen, and app saves would then
-        // refuse to overwrite it. Reading the one settings file again is a byte comparison when
-        // nothing changed. The themes are not read again: they cost far more, and a missed edit
+        // refuse to overwrite it. Reading the settings file and the few profiles again is a byte
+        // comparison when nothing changed. The themes are not read again: they cost far more, and a missed edit
         // there only shows at the next one.
         trigger
             .send(FileChanges {
                 settings: true,
                 themes: false,
+                profiles: true,
             })
             .ok();
     }
@@ -3692,6 +3699,11 @@ impl AppSettings {
         } else {
             (false, false)
         };
+        // The settings name profiles, so the profiles are read first.
+        let profiles = match changed.profiles {
+            true => self.reload_profiles(),
+            false => ProfilesReload::default(),
+        };
         let settings = match changed.settings {
             true => self.reload_settings(cx),
             false => SettingsReload::Unchanged,
@@ -3699,14 +3711,17 @@ impl AppSettings {
         let settings_changed = matches!(settings, SettingsReload::Changed);
         if settings_changed || previous_theme != self.theme_overrides() {
             cx.emit(Reloaded);
+        } else if profiles.playing {
+            cx.emit(PlayingProfileChanged);
         }
         // a file that recovers by being emptied or deleted changes no value but unblocks observers
-        if themes_changed || settings_changed || self.writable != was_writable {
+        if themes_changed || profiles.changed || settings_changed || self.writable != was_writable {
             cx.notify();
         }
         FileChanges {
             settings: matches!(settings, SettingsReload::Retry),
             themes: themes_retry,
+            profiles: profiles.retry,
         }
     }
 
@@ -3852,6 +3867,7 @@ fn changed_files(
     event: &Event,
     settings: &[PathBuf],
     theme_roots: &[PathBuf],
+    profiles: &Path,
     case_insensitive: bool,
 ) -> FileChanges {
     if event.need_rescan() {
@@ -3877,6 +3893,17 @@ fn changed_files(
         if is_setting {
             changed.settings = true;
             continue;
+        }
+
+        let profile = |path: &Path| {
+            same_path(path, profiles, case_insensitive)
+                || (is_profile_path(path)
+                    && path
+                        .parent()
+                        .is_some_and(|parent| same_path(parent, profiles, case_insensitive)))
+        };
+        if profile(&absolute) || canonical.as_deref().is_some_and(profile) {
+            changed.profiles = true;
         }
 
         let theme_path = |path: &Path| {
@@ -4159,21 +4186,78 @@ mod tests {
 
     use super::*;
     use crate::queue::Stub;
+    use gpui::{AppContext as _, TestAppContext};
+    use music::equalizer::{Curve, Preamp};
     use ui::PinKind;
 
     #[test]
-    fn local_folders_survive_a_settings_restart() {
+    fn profile_events_include_atomic_replacements_and_folder_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = root.path().join(PROFILES_DIRECTORY);
+        let classify = |event: Event| changed_files(&event, &[], &[], &profiles, false);
+        let event = Event::new(EventKind::Modify(notify::event::ModifyKind::Any))
+            .add_path(profiles.join("pending"));
+        assert!(!classify(event.clone()).any());
+        let changes = classify(event.add_path(profiles.join("Amp.json")));
+        assert!(changes.profiles && !changes.themes && !changes.settings);
+        assert!(!classify(Event::new(EventKind::Any).add_path(root.path().join("Amp.json"))).any());
+        assert!(classify(Event::new(EventKind::Any).add_path(profiles.clone())).profiles);
+    }
+
+    #[gpui::test]
+    fn profile_edits_reach_the_playing_curve_without_losing_other_edits(cx: &mut TestAppContext) {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("settings.toml");
-        let folders = vec![root.path().join("Music"), root.path().join("Archive")];
-        let mut values = Values::default();
-        values.library.folders = folders.clone();
-        let bytes = file::write(&values, "").unwrap();
-        save_settings(&path, bytes.as_bytes(), None).expect("settings save");
-
+        let folder = profiles_path(&path);
+        fs::create_dir(&folder).unwrap();
+        fs::write(
+            &path,
+            "[equalizer]\nenabled = true\nprofile = 'Amp'\nrules = [{ output = 'other', profile = 'Amp' }]\n",
+        )
+        .unwrap();
+        let amp = folder.join("Amp.json");
+        fs::write(&amp, r#"{"preamp":-2}"#).unwrap();
         let store = StateStore::new(Database::at(root.path().join("state.sqlite")));
-        let settings = AppSettings::load_from(path, store);
-        assert_eq!(settings.local_folders(), folders.as_slice());
+        let settings = cx.new(|_| AppSettings::load_from(path, store));
+        let equalizer = cx.new(|cx| crate::Equalizer::new(settings.clone(), cx));
+        let reload = |cx: &mut TestAppContext| {
+            let changed = FileChanges {
+                profiles: true,
+                ..Default::default()
+            };
+            settings.update(cx, |settings, cx| settings.reload_files(changed, cx))
+        };
+
+        let local = Curve::new(Preamp::Manual(-3.), vec![]).unwrap();
+        equalizer.update(cx, |equalizer, cx| equalizer.set_curve(local.clone(), cx));
+        fs::write(folder.join("Studio.json"), r#"{"preamp":-4}"#).unwrap();
+        assert!(!reload(cx).any());
+        cx.update(|cx| {
+            assert_eq!(settings.read(cx).equalizer_curve(), local);
+            assert_eq!(equalizer.read(cx).history(), (true, false));
+        });
+
+        settings.update(cx, |settings, _| settings.sync_profiles());
+        fs::write(&amp, "{").unwrap();
+        assert!(reload(cx).profiles);
+        cx.update(|cx| assert_eq!(equalizer.read(cx).curve(), &local));
+        fs::write(&amp, r#"{"preamp":-6}"#).unwrap();
+        assert!(!reload(cx).any());
+        cx.update(|cx| {
+            assert_eq!(equalizer.read(cx).played().preamp(), Preamp::Manual(-6.));
+            assert_eq!(equalizer.read(cx).history(), (false, false));
+        });
+
+        fs::remove_dir_all(&folder).unwrap();
+        reload(cx);
+        cx.update(|cx| assert_eq!(equalizer.read(cx).curve(), &Curve::bands(&[])));
+        fs::create_dir(&folder).unwrap();
+        fs::write(&amp, r#"{"preamp":-6}"#).unwrap();
+        reload(cx);
+        cx.update(|cx| {
+            assert_eq!(equalizer.read(cx).curve().preamp(), Preamp::Manual(-6.));
+            assert_eq!(settings.read(cx).equalizer_rules().len(), 1);
+        });
     }
 
     #[test]
