@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- What others share stays off your network behind a proxy and after restarts.
+
+## [0.55.2] - 2026-12-26
+
 ### Added
 
 - Smart shuffle mixes recommended songs into playlists and your liked songs.
@@ -21,6 +27,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Choose whether Discord's member list shows the status name, artist or title.
 - Equalizer profiles update live when edited outside Sonora.
 - Songs you play on Tidal show in Tidal's Recently played.
+- Romanized lyrics follow the song word by word.
+- Show romanized lyrics as the main line, above the original text.
+- Open your listening history from the Recently played heading on Home.
 
 ### Changed
 
@@ -28,9 +37,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The mini player's heart sits beside its close button.
 - Quick picks made from your library include albums and new songs.
 - Home opens with Recently played and New releases on every service.
+- The Korean translation is complete again.
 
 ### Fixed
 
+- What others share can no longer reach your local network or files.
+- Importing a playlist on Windows no longer contacts network shares it names, unless your music is there.
 - Apple Music songs that stopped playing after an earlier play work again.
 - Clearing the queue stops its radio or station from refilling.
 - Output devices stay listed while Direct to hardware holds a DAC on Linux.
